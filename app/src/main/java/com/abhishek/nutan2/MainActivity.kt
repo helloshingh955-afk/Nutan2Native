@@ -52,7 +52,7 @@ class MainActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var timerDisplay: TextView
-    private lateinit var btnStart: Button
+    private lateinit var btnStart: TextView
     private lateinit var container: FrameLayout
     private lateinit var extraPill: TextView
     private val prefs by lazy { getSharedPreferences("nutan2_store", Context.MODE_PRIVATE) }
@@ -223,27 +223,24 @@ class MainActivity : AppCompatActivity() {
         val nameTv = findViewById<TextView>(R.id.activeSubjectName)
 
         subjects.forEach { (code, name) ->
-            val btn = Button(this).apply {
+            val tv = TextView(this).apply {
                 val mins = (subjectSeconds[code] ?: 0L) / 60L
                 text = "$code\n${mins}m"
-                textSize = 11f
-                setAllCaps(false)
+                textSize = 10f
+                gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
-                setBackgroundColor(
-                    if (code == currentSubject) Color.parseColor(subColors[code] ?: "#6C5CE7")
-                    else Color.parseColor("#23273E")
-                )
+                setPadding(0, 14, 0, 14)
+                setBackgroundResource(if (code == currentSubject) R.drawable.bg_pill_purple else R.drawable.bg_pill_dark)
                 setOnClickListener {
                     currentSubject = code
                     badge.text = code
-                    badge.setBackgroundColor(Color.parseColor(subColors[code] ?: "#6C5CE7"))
                     nameTv.text = name
                     timerDisplay.text = NativeEngine.formatTime(subjectSeconds[code] ?: 0L)
                     setupSubjectRow()
                 }
             }
-            val lp = LinearLayout.LayoutParams(125, 110).apply { setMargins(6, 0, 6, 0) }
-            row.addView(btn, lp)
+            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(3, 0, 3, 0) }
+            row.addView(tv, lp)
         }
     }
 
@@ -256,10 +253,10 @@ class MainActivity : AppCompatActivity() {
             R.id.tabSyllabus to "SYLL"
         )
         tabs.forEach { (id, name) ->
-            findViewById<Button>(id).setOnClickListener {
+            findViewById<TextView>(id).setOnClickListener {
                 activeTab = name
                 tabs.keys.forEach { tid ->
-                    findViewById<Button>(tid).setTextColor(
+                    findViewById<TextView>(tid).setTextColor(
                         if (tid == id) Color.parseColor("#6C5CE7") else Color.parseColor("#8A92B2")
                     )
                 }
@@ -302,7 +299,7 @@ class MainActivity : AppCompatActivity() {
                     renderTasksView()
                 }
             }
-            dateRow.addView(b, LinearLayout.LayoutParams(105, 92).apply { setMargins(4, 0, 4, 0) })
+            b.setPadding(0, 0, 0, 0); b.minHeight = 0; b.minimumHeight = 0; dateRow.addView(b, LinearLayout.LayoutParams(98, 96).apply { setMargins(4, 0, 4, 0) })
             cal.add(Calendar.DAY_OF_YEAR, 1)
         }
         dateScroll.addView(dateRow)
@@ -322,7 +319,7 @@ class MainActivity : AppCompatActivity() {
                 setBackgroundColor(if (taskFilter == k) Color.parseColor("#6C5CE7") else Color.parseColor("#23273E"))
                 setOnClickListener { taskFilter = k; renderTasksView() }
             }
-            fRow.addView(fb, LinearLayout.LayoutParams(0, 92, 1f).apply { setMargins(4, 0, 4, 0) })
+            fb.setPadding(0, 0, 0, 0); fb.minHeight = 0; fb.minimumHeight = 0; fRow.addView(fb, LinearLayout.LayoutParams(0, 96, 1f).apply { setMargins(4, 0, 4, 0) })
         }
         val addBtn = Button(this).apply {
             text = "+ Add"
@@ -332,7 +329,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             setOnClickListener { showAddTaskDialog() }
         }
-        fRow.addView(addBtn, LinearLayout.LayoutParams(0, 92, 1f).apply { setMargins(4, 0, 4, 0) })
+        addBtn.setPadding(0, 0, 0, 0); addBtn.minHeight = 0; addBtn.minimumHeight = 0; fRow.addView(addBtn, LinearLayout.LayoutParams(0, 96, 1f).apply { setMargins(4, 0, 4, 0) })
         root.addView(fRow)
 
         val scroll = ScrollView(this)

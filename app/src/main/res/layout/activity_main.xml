@@ -3,8 +3,9 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="@color/bg_dark"
-    android:padding="10dp">
+    android:background="#0B0D17"
+    android:paddingHorizontal="10dp"
+    android:paddingTop="8dp">
 
     <!-- Top Header -->
     <LinearLayout
@@ -12,33 +13,60 @@
         android:layout_height="44dp"
         android:orientation="horizontal"
         android:gravity="center_vertical">
+
+        <ImageView
+            android:id="@+id/headerLogo"
+            android:src="@mipmap/ic_launcher"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:scaleType="centerCrop"
+            android:background="@drawable/bg_pill_purple"
+            android:padding="2dp"/>
+
         <TextView
             android:text="Nutan 2"
-            android:textColor="@color/text_white"
-            android:textSize="18sp"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
             android:textStyle="bold"
+            android:layout_marginStart="8dp"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"/>
+
         <EditText
             android:id="@+id/searchInput"
             android:hint="Search..."
-            android:textColor="@color/text_white"
-            android:textColorHint="@color/text_muted"
-            android:backgroundTint="@color/card_bg"
-            android:textSize="13sp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#7B82A1"
+            android:background="@drawable/bg_pill_dark"
+            android:paddingHorizontal="10dp"
+            android:textSize="12sp"
             android:singleLine="true"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginHorizontal="8dp"
             android:layout_width="0dp"
-            android:layout_height="38dp"/>
+            android:layout_height="34dp"/>
+
+        <TextView
+            android:text="🌙 5AM"
+            android:textColor="#F1C40F"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:background="@drawable/bg_pill_dark"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="6dp"
+            android:layout_marginEnd="6dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"/>
+
         <TextView
             android:id="@+id/extraTimerPill"
             android:text="X:0m"
-            android:textColor="@color/text_white"
-            android:background="@color/accent_red"
+            android:textColor="#FF7675"
+            android:background="@drawable/bg_pill_red"
             android:paddingHorizontal="8dp"
-            android:paddingVertical="4dp"
-            android:textSize="11sp"
+            android:paddingVertical="6dp"
+            android:textSize="10sp"
+            android:textStyle="bold"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"/>
     </LinearLayout>
@@ -48,63 +76,83 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:background="@color/card_bg"
+        android:background="@drawable/bg_card"
         android:padding="12dp"
         android:layout_marginTop="8dp">
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal">
+
             <TextView
                 android:id="@+id/activeSubjectBadge"
                 android:text="M"
-                android:textColor="@color/text_white"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
                 android:textStyle="bold"
-                android:background="@color/accent_purple"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="6dp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"/>
-            <TextView
-                android:id="@+id/activeSubjectName"
-                android:text="Math"
-                android:textColor="@color/text_white"
-                android:textSize="16sp"
-                android:textStyle="bold"
-                android:layout_marginStart="10dp"
-                android:layout_weight="1"
+                android:gravity="center"
+                android:background="@drawable/bg_pill_purple"
+                android:layout_width="38dp"
+                android:layout_height="38dp"/>
+
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"/>
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:layout_marginStart="10dp">
+                <TextView
+                    android:id="@+id/activeSubjectName"
+                    android:text="Math"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"/>
+                <TextView
+                    android:text="Daily Subject Timer"
+                    android:textColor="#7B82A1"
+                    android:textSize="10sp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"/>
+            </LinearLayout>
+
             <TextView
                 android:id="@+id/timerDisplay"
                 android:text="00:00:00"
-                android:textColor="@color/text_white"
-                android:textSize="20sp"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
                 android:textStyle="bold"
-                android:layout_marginEnd="10dp"
+                android:background="@drawable/bg_pill_dark"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="6dp"
+                android:layout_marginEnd="8dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"/>
-            <Button
+
+            <TextView
                 android:id="@+id/btnStartTimer"
-                android:text="Start"
-                android:backgroundTint="@color/accent_green"
-                android:textColor="@color/text_white"
+                android:text="▶ Start"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:gravity="center"
+                android:background="@drawable/bg_pill_green"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="9dp"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"/>
+                android:layout_height="wrap_content"/>
         </LinearLayout>
 
-        <HorizontalScrollView
+        <!-- All 8 Subjects Row (Fits cleanly on 1 screen) -->
+        <LinearLayout
+            android:id="@+id/subjectRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:scrollbars="none">
-            <LinearLayout
-                android:id="@+id/subjectRow"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"/>
-        </HorizontalScrollView>
+            android:orientation="horizontal"
+            android:layout_marginTop="10dp"/>
     </LinearLayout>
 
     <!-- Main Dynamic Content -->
@@ -115,16 +163,18 @@
         android:layout_weight="1"
         android:layout_marginTop="8dp"/>
 
-    <!-- Bottom Navigation -->
+    <!-- Bottom Navigation (Zero Wrapping, Crisp Single Line) -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="54dp"
         android:orientation="horizontal"
-        android:background="@color/card_bg">
-        <Button android:id="@+id/tabTasks" android:text="Tasks" android:textSize="11sp" style="?android:attr/borderlessButtonStyle" android:textColor="@color/accent_purple" android:layout_weight="1" android:layout_width="0dp" android:layout_height="match_parent"/>
-        <Button android:id="@+id/tabTS" android:text="T/S" android:textSize="11sp" style="?android:attr/borderlessButtonStyle" android:textColor="@color/text_muted" android:layout_weight="1" android:layout_width="0dp" android:layout_height="match_parent"/>
-        <Button android:id="@+id/tabCalendar" android:text="Cal" android:textSize="11sp" style="?android:attr/borderlessButtonStyle" android:textColor="@color/text_muted" android:layout_weight="1" android:layout_width="0dp" android:layout_height="match_parent"/>
-        <Button android:id="@+id/tabCountdown" android:text="Exam" android:textSize="11sp" style="?android:attr/borderlessButtonStyle" android:textColor="@color/text_muted" android:layout_weight="1" android:layout_width="0dp" android:layout_height="match_parent"/>
-        <Button android:id="@+id/tabSyllabus" android:text="Syll" android:textSize="11sp" style="?android:attr/borderlessButtonStyle" android:textColor="@color/text_muted" android:layout_weight="1" android:layout_width="0dp" android:layout_height="match_parent"/>
+        android:background="#111424"
+        android:gravity="center_vertical">
+
+        <TextView android:id="@+id/tabTasks" android:text="☑\nTasks" android:gravity="center" android:textSize="10sp" android:maxLines="2" android:textColor="#8A7FF0" android:layout_weight="1" android:layout_width="0dp" android:layout_height="match_parent"/>
+        <TextView android:id="@+id/tabTS" android:text="⏱\nT/S" android:gravity="center" android:textSize="10sp" android:maxLines="2" android:textColor="#7B82A1" android:layout_weight="1" android:layout_width="0dp" android:layout_height="match_parent"/>
+        <TextView android:id="@+id/tabCalendar" android:text="📅\nCalendar" android:gravity="center" android:textSize="10sp" android:maxLines="2" android:textColor="#7B82A1" android:layout_weight="1" android:layout_width="0dp" android:layout_height="match_parent"/>
+        <TextView android:id="@+id/tabCountdown" android:text="⚡\nCountdown" android:gravity="center" android:textSize="10sp" android:maxLines="2" android:textColor="#7B82A1" android:layout_weight="1" android:layout_width="0dp" android:layout_height="match_parent"/>
+        <TextView android:id="@+id/tabSyllabus" android:text="📖\nSyllabus" android:gravity="center" android:textSize="10sp" android:maxLines="2" android:textColor="#7B82A1" android:layout_weight="1" android:layout_width="0dp" android:layout_height="match_parent"/>
     </LinearLayout>
 </LinearLayout>
