@@ -140,6 +140,50 @@ class MainActivity : AppCompatActivity() {
 
     // ==================== #9: 5AM Study-Day Auto-Reset ====================
 
+
+    private fun makePill(label: String, bgHex: String, textHex: String = "#FFFFFF", onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(textHex))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            background = roundedBg(bgHex, null, 10f, 0)
+            setPadding(16, 22, 16, 22)
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun syncTaskTimeToCalendar(obj: JSONObject, isNowDone: Boolean) {
+        val secs = obj.optLong("secs", 0L)
+        if (secs <= 0L) return
+        val dateKey = obj.optString("date", studyDayKey())
+        val sub = obj.optString("sub", "M")
+        val alreadySynced = obj.optBoolean("syncedToCal", false)
+        val dayKey = "day_${dateKey}_$sub"
+        val curDaySecs = prefs.getLong(dayKey, 0L)
+
+        if (isNowDone && !alreadySynced) {
+            prefs.edit().putLong(dayKey, curDaySecs + secs).apply()
+            if (dateKey == studyDayKey()) {
+                val nextSub = (subjectSeconds[sub] ?: 0L) + secs
+                subjectSeconds[sub] = nextSub
+                saveTimers()
+                setupSubjectRow()
+            }
+            obj.put("syncedToCal", true)
+        } else if (!isNowDone && alreadySynced) {
+            prefs.edit().putLong(dayKey, maxOf(0L, curDaySecs - secs)).apply()
+            if (dateKey == studyDayKey()) {
+                val nextSub = maxOf(0L, (subjectSeconds[sub] ?: 0L) - secs)
+                subjectSeconds[sub] = nextSub
+                saveTimers()
+                setupSubjectRow()
+            }
+            obj.put("syncedToCal", false)
+        }
+    }
+
     private fun roundedBg(fillHex: String, strokeHex: String? = null, radiusDp: Float = 12f, strokePx: Int = 3): GradientDrawable {
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -399,6 +443,7 @@ class MainActivity : AppCompatActivity() {
                 isChecked = done
                 setOnCheckedChangeListener { _, checked ->
                     obj.put("done", checked)
+                    syncTaskTimeToCalendar(obj, checked)
                     prefs.edit().putString("tasks", arr.toString()).apply()
                     renderTasksView()
                 }
@@ -637,6 +682,16 @@ class MainActivity : AppCompatActivity() {
         revFreeRow.addView(freeBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         card.addView(revFreeRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, 18) })
 
+        // Custom Revision Days input (e.g. 1,3,7,15)
+        val customRevIn = EditText(this).apply {
+            hint = "Custom revision days (e.g. 1,3,7,15) — optional"
+            setText(existing?.optString("customRev", "") ?: "")
+            setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#6B7394"))
+            textSize = 12f; setBackgroundResource(R.drawable.bg_input_dark)
+            setPadding(26, 22, 26, 22)
+        }
+        card.addView(customRevIn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, 18) })
+
         // Repeat Toggle Pill
         val recurPill = TextView(this).apply {
             text = "↻ Repeat: $modalRecur  (Tap to change)"
@@ -669,9 +724,14 @@ class MainActivity : AppCompatActivity() {
                         existing.put("sub", modalSub)
                         existing.put("date", dVal)
                         existing.put("recur", modalRecur)
-                        existing.put("rev", modalRev)
+                        val cRev = customRevIn.text.toString().trim()
+                        existing.put("customRev", cRev)
+                        existing.put("rev", modalRev || cRev.isNotEmpty())
                         val mVal = loggedMinsIn.text.toString().trim().toLongOrNull() ?: 0L
+                        val wasDone = existing.optBoolean("done", false)
+                        if (wasDone) syncTaskTimeToCalendar(existing, false)
                         existing.put("secs", maxOf(0L, mVal * 60L))
+                        if (wasDone) syncTaskTimeToCalendar(existing, true)
                         prefs.edit().putString("tasks", editArr!!.toString()).apply()
                     } else {
                         val arr = JSONArray(prefs.getString("tasks", "[]"))
@@ -682,8 +742,10 @@ class MainActivity : AppCompatActivity() {
                             put("date", dVal)
                             put("done", false)
                             put("secs", maxOf(0L, (loggedMinsIn.text.toString().trim().toLongOrNull() ?: 0L) * 60L))
+                            val cRev = customRevIn.text.toString().trim()
                             put("recur", modalRecur)
-                            put("rev", modalRev)
+                            put("customRev", cRev)
+                            put("rev", modalRev || cRev.isNotEmpty())
                         })
                         prefs.edit().putString("tasks", arr.toString()).apply()
                     }
@@ -731,14 +793,10 @@ class MainActivity : AppCompatActivity() {
         row.addView(createBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 96))
         root.addView(row)
 
-        root.addView(Button(this).apply {
-            text = "24h Purge All"; textSize = 11f; setAllCaps(false)
-            setBackgroundColor(Color.parseColor("#23273E")); setTextColor(Color.parseColor("#FF7675"))
-            setOnClickListener {
-                prefs.edit().putString("ts_timers", "[]").apply()
-                renderTSView()
-            }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 76).apply { setMargins(0, 6, 0, 6) })
+        root.addView(makePill("24h Purge All", "#2A1B24", "#FF7675") {
+            prefs.edit().putString("ts_timers", "[]").apply()
+            renderTSView()
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 8, 0, 8) })
 
         val arr = JSONArray(prefs.getString("ts_timers", "[]"))
         for (i in 0 until arr.length()) {
@@ -860,16 +918,12 @@ class MainActivity : AppCompatActivity() {
     private fun renderCalendarView() {
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, 8) }
-        modeRow.addView(Button(this).apply {
-            text = "Heatmap"; textSize = 11f; setAllCaps(false); setTextColor(Color.WHITE)
-            setBackgroundColor(if (!showDateBoard) Color.parseColor("#6C5CE7") else Color.parseColor("#23273E"))
-            setOnClickListener { showDateBoard = false; renderCalendarView() }
-        }, LinearLayout.LayoutParams(0, 80, 1f).apply { setMargins(0, 0, 4, 0) })
-        modeRow.addView(Button(this).apply {
-            text = "Board (Dates →)"; textSize = 11f; setAllCaps(false); setTextColor(Color.WHITE)
-            setBackgroundColor(if (showDateBoard) Color.parseColor("#6C5CE7") else Color.parseColor("#23273E"))
-            setOnClickListener { showDateBoard = true; renderCalendarView() }
-        }, LinearLayout.LayoutParams(0, 80, 1f).apply { setMargins(4, 0, 0, 0) })
+        modeRow.addView(makePill("Heatmap", if (!showDateBoard) "#6C5CE7" else "#1E2238") {
+            showDateBoard = false; renderCalendarView()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, 6, 0) })
+        modeRow.addView(makePill("Board (Dates →)", if (showDateBoard) "#6C5CE7" else "#1E2238") {
+            showDateBoard = true; renderCalendarView()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(6, 0, 0, 0) })
         outer.addView(modeRow)
         if (showDateBoard) {
             renderHorizontalDateBoard(outer)
@@ -1027,23 +1081,15 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, 8)
         }
-        navRow.addView(Button(this).apply {
-            text = "◀ -15d History"; textSize = 10f; setAllCaps(false); setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#23273E"))
-            setOnClickListener { boardOffsetDays -= 15; renderCalendarView() }
-        }, LinearLayout.LayoutParams(0, 74, 1f).apply { setMargins(0, 0, 4, 0) })
-
-        navRow.addView(Button(this).apply {
-            text = "Today"; textSize = 10f; setAllCaps(false); setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#6C5CE7"))
-            setOnClickListener { boardOffsetDays = -5; renderCalendarView() }
-        }, LinearLayout.LayoutParams(0, 74, 0.7f).apply { setMargins(2, 0, 2, 0) })
-
-        navRow.addView(Button(this).apply {
-            text = "+15d Future ▶"; textSize = 10f; setAllCaps(false); setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#23273E"))
-            setOnClickListener { boardOffsetDays += 15; renderCalendarView() }
-        }, LinearLayout.LayoutParams(0, 74, 1f).apply { setMargins(4, 0, 0, 0) })
+        navRow.addView(makePill("◀ -15d History", "#1E2238") {
+            boardOffsetDays -= 15; renderCalendarView()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, 4, 0) })
+        navRow.addView(makePill("Today", "#6C5CE7") {
+            boardOffsetDays = -5; renderCalendarView()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.7f).apply { setMargins(4, 0, 4, 0) })
+        navRow.addView(makePill("+15d Future ▶", "#1E2238") {
+            boardOffsetDays += 15; renderCalendarView()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(4, 0, 0, 0) })
         outer.addView(navRow)
 
         val hScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = true }
@@ -1112,7 +1158,9 @@ class MainActivity : AppCompatActivity() {
                     setBackgroundColor(Color.parseColor(bgColor))
                     setPadding(16, 16, 16, 16)
                     setOnClickListener {
-                        obj.put("done", !done)
+                        val nowDone = !done
+                        obj.put("done", nowDone)
+                        syncTaskTimeToCalendar(obj, nowDone)
                         prefs.edit().putString("tasks", arr.toString()).apply()
                         renderCalendarView()
                     }
@@ -1153,7 +1201,7 @@ class MainActivity : AppCompatActivity() {
                         .setNegativeButton("Cancel", null)
                         .show()
                 }
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 80).apply { setMargins(0, 6, 0, 12) })
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 6, 0, 12) })
 
             vScroll.addView(taskList)
             col.addView(vScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -1248,16 +1296,12 @@ class MainActivity : AppCompatActivity() {
     private fun renderSyllabusView() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, 8) }
-        modeRow.addView(Button(this).apply {
-            text = "Syllabus Vault"; textSize = 11f; setAllCaps(false); setTextColor(Color.WHITE)
-            setBackgroundColor(if (!showPlannerNotes) Color.parseColor("#6C5CE7") else Color.parseColor("#23273E"))
-            setOnClickListener { showPlannerNotes = false; renderSyllabusView() }
-        }, LinearLayout.LayoutParams(0, 82, 1f).apply { setMargins(0, 0, 4, 0) })
-        modeRow.addView(Button(this).apply {
-            text = "Planner Notes (Notion)"; textSize = 11f; setAllCaps(false); setTextColor(Color.WHITE)
-            setBackgroundColor(if (showPlannerNotes) Color.parseColor("#6C5CE7") else Color.parseColor("#23273E"))
-            setOnClickListener { showPlannerNotes = true; renderSyllabusView() }
-        }, LinearLayout.LayoutParams(0, 82, 1f).apply { setMargins(4, 0, 0, 0) })
+        modeRow.addView(makePill("Syllabus Vault", if (!showPlannerNotes) "#6C5CE7" else "#1E2238") {
+            showPlannerNotes = false; renderSyllabusView()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, 6, 0) })
+        modeRow.addView(makePill("Planner Notes (Notion)", if (showPlannerNotes) "#6C5CE7" else "#1E2238") {
+            showPlannerNotes = true; renderSyllabusView()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(6, 0, 0, 0) })
         root.addView(modeRow)
         if (showPlannerNotes) { renderPlannerNotesView(root); container.addView(root); return }
         val pillRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1341,19 +1385,15 @@ class MainActivity : AppCompatActivity() {
     private fun renderPlannerNotesView(root: LinearLayout) {
         val fRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, 8) }
         listOf("ALL", "Weekly", "Monthly", "Daily").forEach { f ->
-            fRow.addView(Button(this).apply {
-                text = f; textSize = 10f; setAllCaps(false); setTextColor(Color.WHITE)
-                setBackgroundColor(if (plannerFolderFilter == f) Color.parseColor("#00B894") else Color.parseColor("#23273E"))
-                setOnClickListener { plannerFolderFilter = f; renderSyllabusView() }
-            }, LinearLayout.LayoutParams(0, 76, 1f).apply { setMargins(2, 0, 2, 0) })
+            fRow.addView(makePill(f, if (plannerFolderFilter == f) "#00B894" else "#1E2238") {
+                plannerFolderFilter = f; renderSyllabusView()
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(3, 0, 3, 0) })
         }
         root.addView(fRow)
 
-        root.addView(Button(this).apply {
-            text = "+ New Date-Header Note"; textSize = 12f; setAllCaps(false)
-            setBackgroundColor(Color.parseColor("#6C5CE7")); setTextColor(Color.WHITE)
-            setOnClickListener { showAddPlannerNoteDialog() }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 88).apply { setMargins(0, 0, 0, 8) })
+        root.addView(makePill("+ New Date-Header Note", "#6C5CE7") {
+            showAddPlannerNoteDialog()
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, 10) })
 
         val arr = JSONArray(prefs.getString("planner_notes", "[]"))
         val scroll = ScrollView(this)
@@ -1530,11 +1570,17 @@ class MainActivity : AppCompatActivity() {
             val o = tasks.getJSONObject(i)
             if (!o.optBoolean("rev", false)) continue
             val baseDate = try { dateFmt.parse(o.optString("date", "")) } catch (_: Exception) { null } ?: continue
-            for (s in 0 until stages.length()) {
+            val customStr = o.optString("customRev", "").trim()
+            val offsets = if (customStr.isNotEmpty()) {
+                customStr.split(",").mapNotNull { it.trim().toIntOrNull() }
+            } else {
+                (0 until stages.length()).map { stages.getInt(it) }
+            }
+            offsets.forEachIndexed { sIdx, days ->
                 c.time = baseDate
-                c.add(Calendar.DAY_OF_YEAR, stages.getInt(s))
+                c.add(Calendar.DAY_OF_YEAR, days)
                 if (dateFmt.format(c.time) == targetKey) {
-                    out.add("[${o.optString("sub")}] ${o.optString("title")} (Stage #${s + 1})")
+                    out.add("[${o.optString("sub")}] ${o.optString("title")} (Day +$days • #${sIdx + 1})")
                 }
             }
         }
