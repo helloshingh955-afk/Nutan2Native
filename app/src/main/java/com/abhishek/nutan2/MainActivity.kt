@@ -85,6 +85,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Thread.setDefaultUncaughtExceptionHandler { _, e ->
+            try {
+                java.io.File(getExternalFilesDir(null), "crash_log.txt").writeText(e.stackTraceToString())
+            } catch (_: Exception) {}
+        }
         setContentView(R.layout.activity_main)
 
         check5AMAutoReset()
@@ -329,13 +334,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderTab() {
-        container.removeAllViews()
-        when (activeTab) {
-            "TASKS" -> renderTasksView()
-            "TS" -> renderTSView()
-            "CAL" -> renderCalendarView()
-            "EXAM" -> renderCountdownView()
-            "SYLL" -> renderSyllabusView()
+        try {
+            container.removeAllViews()
+            when (activeTab) {
+                "TASKS" -> renderTasksView()
+                "TS" -> renderTSView()
+                "CAL" -> renderCalendarView()
+                "EXAM" -> renderCountdownView()
+                "SYLL" -> renderSyllabusView()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Tab Error: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
