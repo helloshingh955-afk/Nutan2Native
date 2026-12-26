@@ -25,6 +25,8 @@ class WeeklyBackupReceiver : BroadcastReceiver() {
                 put("habits", JSONArray(prefs.getString("habits", "[]")))
                 put("ts_timers", JSONArray(prefs.getString("ts_timers", "[]")))
                 put("planner_notes", JSONArray(prefs.getString("planner_notes", "[]")))
+                put("planner_grid", JSONObject(prefs.getString("planner_grid", "{}")))
+                put("planner_rows", JSONArray(prefs.getString("planner_rows", "[]")))
             }
             // Fixed filename so new backup ALWAYS overrides the old one
             val dir = context.getExternalFilesDir(null) ?: context.filesDir

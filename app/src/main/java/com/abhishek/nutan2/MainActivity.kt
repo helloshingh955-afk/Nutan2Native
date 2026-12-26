@@ -52,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var boardOffsetDays = -5
     private var selectedCalDate = ""
     private var plannerFolderFilter = "ALL"
+    private var plannerOffsetDays = -2
     private var searchQuery = ""
     private var activeTaskId: Long = -1L
 
@@ -1381,96 +1382,195 @@ class MainActivity : AppCompatActivity() {
     }
 
     
-    // ==================== NOTION-STYLE PLANNER NOTES ====================
-    private fun renderPlannerNotesView(root: LinearLayout) {
-        val fRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, 8) }
-        listOf("ALL", "Weekly", "Monthly", "Daily").forEach { f ->
-            fRow.addView(makePill(f, if (plannerFolderFilter == f) "#00B894" else "#1E2238") {
-                plannerFolderFilter = f; renderSyllabusView()
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(3, 0, 3, 0) })
+    // ==================== NOTION-STYLE CONTINUOUS PLANNER TABLE ====================
+    private fun getPlannerRows(): JSONArray {
+        val raw = prefs.getString("planner_rows", null)
+        if (raw != null) return JSONArray(raw)
+        val def = JSONArray().apply {
+            listOf(
+                "9am to 10am", "10am to 11am", "11am to 1pm",
+                "1pm to 2pm", "2pm to 4pm", "4pm to 6pm",
+                "6pm to 8pm", "8pm to 10pm", "Homework", "Reading"
+            ).forEach { put(it) }
         }
-        root.addView(fRow)
-
-        root.addView(makePill("+ New Date-Header Note", "#6C5CE7") {
-            showAddPlannerNoteDialog()
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, 10) })
-
-        val arr = JSONArray(prefs.getString("planner_notes", "[]"))
-        val scroll = ScrollView(this)
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            val folder = o.optString("folder", "Daily")
-            val header = o.optString("header", "")
-            val body = o.optString("body", "")
-            if (plannerFolderFilter != "ALL" && folder != plannerFolderFilter) continue
-            if (searchQuery.isNotEmpty() && !header.lowercase().contains(searchQuery) && !body.lowercase().contains(searchQuery)) continue
-
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = roundedBg("#15192B", "#262D4A", 14f, 2)
-                setPadding(22, 18, 22, 18)
-                setOnClickListener { showEditPlannerNoteDialog(arr, i) }
-            }
-            card.addView(TextView(this).apply {
-                text = "[$folder]  $header"
-                setTextColor(Color.parseColor("#A29BFE")); textSize = 13f
-                setTypeface(null, android.graphics.Typeface.BOLD)
-            })
-            card.addView(TextView(this).apply {
-                text = body.ifEmpty { "Tap to write schedule / tasks..." }
-                setTextColor(Color.WHITE); textSize = 12f
-                setPadding(0, 6, 0, 0)
-            })
-            list.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 8, 0, 0) })
-        }
-        scroll.addView(list)
-        root.addView(scroll)
+        prefs.edit().putString("planner_rows", def.toString()).apply()
+        return def
     }
 
-    private fun showAddPlannerNoteDialog() {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 0) }
-        val fSpin = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("Daily", "Weekly", "Monthly"))
+    private fun renderPlannerNotesView(root: LinearLayout) {
+        // Navigation Bar: History | Today | Future | + Row
+        val navRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, 8)
         }
-        val hIn = EditText(this).apply { setText(studyDayKey()); hint = "Date header (e.g. 26/12/2026 or Week 4)" }
-        val bIn = EditText(this).apply { hint = "Schedule / tasks line by line..."; minLines = 4; gravity = Gravity.TOP }
-        box.addView(fSpin); box.addView(hIn); box.addView(bIn)
+        navRow.addView(makePill("◀ -15d", "#1E2238") {
+            plannerOffsetDays -= 15; renderSyllabusView()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, 4, 0) })
 
+        navRow.addView(makePill("Today", "#6C5CE7") {
+            plannerOffsetDays = -2; renderSyllabusView()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply { setMargins(2, 0, 2, 0) })
+
+        navRow.addView(makePill("+15d ▶", "#1E2238") {
+            plannerOffsetDays += 15; renderSyllabusView()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(2, 0, 4, 0) })
+
+        navRow.addView(makePill("+ Row", "#00B894") {
+            showAddPlannerRowDialog()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply { setMargins(2, 0, 0, 0) })
+        root.addView(navRow)
+
+        val rows = getPlannerRows()
+        val gridObj = JSONObject(prefs.getString("planner_grid", "{}"))
+        val todayKey = studyDayKey()
+        val dayFmt = SimpleDateFormat("EEE", Locale.getDefault())
+        val shortDateFmt = SimpleDateFormat("dd MMM", Locale.getDefault())
+
+        // Continuous 16-day window (horizontally scrollable, vertically scrollable)
+        val dates = mutableListOf<Triple<String, String, String>>() // key, DayName, dd MMM
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, plannerOffsetDays)
+        for (i in 0..15) {
+            dates.add(Triple(dateFmt.format(cal.time), dayFmt.format(cal.time), shortDateFmt.format(cal.time)))
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+
+        val timeColW = (92 * resources.displayMetrics.density).toInt()
+        val dayColW = (118 * resources.displayMetrics.density).toInt()
+        val cellMinH = (56 * resources.displayMetrics.density).toInt()
+
+        val vScroll = ScrollView(this)
+        val hScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = true }
+        val table = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        // Header Row: [Time] | [Mon / 28 Dec] | [Tue / 29 Dec] | [Wed / 30 Dec] ...
+        val headerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        headerRow.addView(TextView(this).apply {
+            text = "Time"
+            textSize = 12f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            background = roundedBg("#8E44AD", "#A29BFE", 4f, 2)
+            setPadding(6, 16, 6, 16)
+        }, LinearLayout.LayoutParams(timeColW, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(1, 1, 1, 2) })
+
+        dates.forEach { (dKey, dName, dShort) ->
+            val isToday = dKey == todayKey
+            headerRow.addView(TextView(this).apply {
+                text = "$dName
+$dShort"
+                textSize = 11f; gravity = Gravity.CENTER
+                setTextColor(if (isToday) Color.WHITE else Color.parseColor("#E2E8F0"))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                background = roundedBg(if (isToday) "#6C5CE7" else "#166534", if (isToday) "#FFFFFF" else "#22C55E", 4f, 2)
+                setPadding(6, 10, 6, 10)
+            }, LinearLayout.LayoutParams(dayColW, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(1, 1, 1, 2) })
+        }
+        table.addView(headerRow)
+
+        // Data Rows (Time Slot + Day Cells)
+        for (r in 0 until rows.length()) {
+            val rowLabel = rows.getString(r)
+            val dataRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+            // Left Time Slot Cell (Tap to edit/delete row)
+            dataRow.addView(TextView(this).apply {
+                text = rowLabel
+                textSize = 11f; gravity = Gravity.CENTER_VERTICAL
+                setTextColor(Color.parseColor("#D8B4FE"))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                background = roundedBg("#1A1E33", "#2E3557", 3f, 2)
+                setPadding(12, 10, 8, 10)
+                minHeight = cellMinH
+                setOnClickListener { showEditPlannerRowDialog(rows, r) }
+            }, LinearLayout.LayoutParams(timeColW, LinearLayout.LayoutParams.MATCH_PARENT).apply { setMargins(1, 1, 1, 1) })
+
+            // Cells for each Date column
+            dates.forEach { (dKey, dName, dShort) ->
+                val cellKey = "${dKey}__${r}"
+                val cellText = gridObj.optString(cellKey, "")
+                val hasContent = cellText.isNotEmpty()
+                dataRow.addView(TextView(this).apply {
+                    text = cellText
+                    hint = "+"
+                    setHintTextColor(Color.parseColor("#2A3150"))
+                    textSize = 11f
+                    gravity = if (hasContent) Gravity.TOP or Gravity.START else Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    background = roundedBg(if (hasContent) "#182238" else "#101322", "#252C48", 3f, 2)
+                    setPadding(10, 10, 10, 10)
+                    minHeight = cellMinH
+                    setOnClickListener {
+                        showEditPlannerCellDialog(gridObj, cellKey, "$dName $dShort • $rowLabel")
+                    }
+                }, LinearLayout.LayoutParams(dayColW, LinearLayout.LayoutParams.MATCH_PARENT).apply { setMargins(1, 1, 1, 1) })
+            }
+            table.addView(dataRow)
+        }
+
+        hScroll.addView(table)
+        vScroll.addView(hScroll)
+        root.addView(vScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
+    private fun showEditPlannerCellDialog(gridObj: JSONObject, cellKey: String, title: String) {
+        val input = EditText(this).apply {
+            setText(gridObj.optString(cellKey, ""))
+            hint = "Write plan (e.g. grammar 1, mock full)..."
+            minLines = 3
+            gravity = Gravity.TOP
+        }
         AlertDialog.Builder(this)
-            .setTitle("New Planner Note")
-            .setView(box)
+            .setTitle(title)
+            .setView(input)
             .setPositiveButton("Save") { _, _ ->
-                val arr = JSONArray(prefs.getString("planner_notes", "[]"))
-                arr.put(JSONObject().apply {
-                    put("folder", fSpin.selectedItem.toString())
-                    put("header", hIn.text.toString().trim().ifEmpty { studyDayKey() })
-                    put("body", bIn.text.toString().trim())
-                })
-                prefs.edit().putString("planner_notes", arr.toString()).apply()
+                val v = input.text.toString().trim()
+                if (v.isEmpty()) gridObj.remove(cellKey) else gridObj.put(cellKey, v)
+                prefs.edit().putString("planner_grid", gridObj.toString()).apply()
+                renderSyllabusView()
+            }
+            .setNeutralButton("Clear") { _, _ ->
+                gridObj.remove(cellKey)
+                prefs.edit().putString("planner_grid", gridObj.toString()).apply()
                 renderSyllabusView()
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun showEditPlannerNoteDialog(arr: JSONArray, idx: Int) {
-        val o = arr.getJSONObject(idx)
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 0) }
-        val hIn = EditText(this).apply { setText(o.optString("header", "")) }
-        val bIn = EditText(this).apply { setText(o.optString("body", "")); minLines = 5; gravity = Gravity.TOP }
-        box.addView(hIn); box.addView(bIn)
+    private fun showAddPlannerRowDialog() {
+        val input = EditText(this).apply { hint = "Time slot or row (e.g. 5am to 7am, Revision)" }
         AlertDialog.Builder(this)
-            .setTitle("Edit Planner Note [${o.optString("folder", "Daily")}]")
-            .setView(box)
-            .setPositiveButton("Save") { _, _ ->
-                o.put("header", hIn.text.toString().trim())
-                o.put("body", bIn.text.toString().trim())
-                prefs.edit().putString("planner_notes", arr.toString()).apply()
-                renderSyllabusView()
+            .setTitle("Add Planner Row")
+            .setView(input)
+            .setPositiveButton("Add") { _, _ ->
+                val v = input.text.toString().trim()
+                if (v.isNotEmpty()) {
+                    val rows = getPlannerRows()
+                    rows.put(v)
+                    prefs.edit().putString("planner_rows", rows.toString()).apply()
+                    renderSyllabusView()
+                }
             }
-            .setNeutralButton("Delete") { _, _ ->
-                arr.remove(idx); prefs.edit().putString("planner_notes", arr.toString()).apply()
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showEditPlannerRowDialog(rows: JSONArray, idx: Int) {
+        val input = EditText(this).apply { setText(rows.getString(idx)) }
+        AlertDialog.Builder(this)
+            .setTitle("Edit Time Slot")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val v = input.text.toString().trim()
+                if (v.isNotEmpty()) {
+                    rows.put(idx, v)
+                    prefs.edit().putString("planner_rows", rows.toString()).apply()
+                    renderSyllabusView()
+                }
+            }
+            .setNeutralButton("Delete Row") { _, _ ->
+                rows.remove(idx)
+                prefs.edit().putString("planner_rows", rows.toString()).apply()
                 renderSyllabusView()
             }
             .setNegativeButton("Cancel", null)
@@ -1521,6 +1621,8 @@ class MainActivity : AppCompatActivity() {
                     if (obj.has("habits")) ed.putString("habits", obj.getJSONArray("habits").toString())
                     if (obj.has("ts_timers")) ed.putString("ts_timers", obj.getJSONArray("ts_timers").toString())
                     if (obj.has("planner_notes")) ed.putString("planner_notes", obj.getJSONArray("planner_notes").toString())
+                    if (obj.has("planner_grid")) ed.putString("planner_grid", obj.getJSONObject("planner_grid").toString())
+                    if (obj.has("planner_rows")) ed.putString("planner_rows", obj.getJSONArray("planner_rows").toString())
                     ed.apply()
                     renderTab()
                     Toast.makeText(this, "Restore successful!", Toast.LENGTH_SHORT).show()
