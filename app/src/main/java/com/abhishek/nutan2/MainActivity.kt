@@ -145,12 +145,13 @@ class MainActivity : AppCompatActivity() {
     private fun makePill(label: String, bgHex: String, textHex: String = "#FFFFFF", onClick: () -> Unit): TextView {
         return TextView(this).apply {
             text = label
-            textSize = 12f
+            textSize = 11f
+            maxLines = 1
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor(textHex))
             setTypeface(null, android.graphics.Typeface.BOLD)
             background = roundedBg(bgHex, null, 10f, 0)
-            setPadding(16, 22, 16, 22)
+            setPadding(10, 18, 10, 18)
             setOnClickListener { onClick() }
         }
     }
@@ -1387,16 +1388,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     
-    // ==================== NOTION-STYLE CONTINUOUS PLANNER TABLE (ZERO-LAG INLINE) ====================
+    // ==================== NOTION-STYLE FROZEN WHITE PLANNER TABLE ====================
     private fun getPlannerRows(): JSONArray {
         val raw = prefs.getString("planner_rows", null)
         if (raw != null) return JSONArray(raw)
+        // Start with 8 clean empty rows so user can write their own timing/labels
         val def = JSONArray().apply {
-            listOf(
-                "9am to 10am", "10am to 11am", "11am to 1pm",
-                "1pm to 2pm", "2pm to 4pm", "4pm to 6pm",
-                "6pm to 8pm", "8pm to 10pm", "Homework", "Reading"
-            ).forEach { put(it) }
+            repeat(8) { put("") }
         }
         prefs.edit().putString("planner_rows", def.toString()).apply()
         return def
@@ -1405,32 +1403,36 @@ class MainActivity : AppCompatActivity() {
     private fun renderPlannerNotesView(root: LinearLayout) {
         val navRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, 8)
+            setPadding(0, 0, 0, 6)
         }
-        navRow.addView(makePill("◀ -14d", "#1E2238") {
+        navRow.addView(makePill("◀ 14d", "#1E2238") {
             plannerOffsetDays -= 14; renderSyllabusView()
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, 4, 0) })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, 3, 0) })
 
         navRow.addView(makePill("Today", "#6C5CE7") {
             plannerOffsetDays = -4; renderSyllabusView()
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply { setMargins(2, 0, 2, 0) })
 
-        navRow.addView(makePill("+14d ▶", "#1E2238") {
+        navRow.addView(makePill("14d ▶", "#1E2238") {
             plannerOffsetDays += 14; renderSyllabusView()
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(2, 0, 4, 0) })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(2, 0, 3, 0) })
 
         navRow.addView(makePill("+ Row", "#00B894") {
-            showAddPlannerRowDialog()
+            val rows = getPlannerRows()
+            rows.put("") // Add blank row directly, no popup
+            prefs.edit().putString("planner_rows", rows.toString()).apply()
+            renderSyllabusView()
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply { setMargins(2, 0, 0, 0) })
         root.addView(navRow)
 
         val rows = getPlannerRows()
         val gridObj = JSONObject(prefs.getString("planner_grid", "{}"))
+        val statusObj = JSONObject(prefs.getString("planner_status", "{}"))
         val todayKey = studyDayKey()
+        val todayDate = try { dateFmt.parse(todayKey) } catch (_: Exception) { Date() }
         val dayFmt = SimpleDateFormat("EEE", Locale.getDefault())
         val shortDateFmt = SimpleDateFormat("dd MMM", Locale.getDefault())
 
-        // 14-day window (superfast, 0 lag)
         val dates = mutableListOf<Triple<String, String, String>>()
         val cal = Calendar.getInstance()
         cal.add(Calendar.DAY_OF_YEAR, plannerOffsetDays)
@@ -1441,170 +1443,195 @@ class MainActivity : AppCompatActivity() {
 
         val d = resources.displayMetrics.density
         val timeColW = (84 * d).toInt()
-        val dayColW = (112 * d).toInt()
-        val cellMinH = (52 * d).toInt()
+        val dayColW = (114 * d).toInt()
+        val hdrH = (44 * d).toInt()
+        val rowH = (58 * d).toInt()
 
-        // Track currently active inline editor (only 1 EditText exists at a time!)
+        // Single active inline editor for zero lag
         var activeEditor: EditText? = null
-        var activeCellContainer: FrameLayout? = null
-        var activeDisplayTv: TextView? = null
-        var activeKey: String? = null
+        var activeBox: FrameLayout? = null
+        var activeTv: TextView? = null
+        var activeOnCommit: ((String) -> Unit)? = null
 
-        fun commitActiveEditor() {
+        fun commitActive() {
             val ed = activeEditor ?: return
-            val box = activeCellContainer ?: return
-            val tv = activeDisplayTv ?: return
-            val key = activeKey ?: return
+            val box = activeBox ?: return
+            val tv = activeTv ?: return
+            val cb = activeOnCommit
             val txt = ed.text.toString().trim()
-            if (txt.isEmpty()) {
-                gridObj.remove(key)
-                tv.text = ""
-                tv.background = roundedBg("#101322", "#252C48", 3f, 2)
-            } else {
-                gridObj.put(key, txt)
-                tv.text = txt
-                tv.background = roundedBg("#182238", "#3B4A78", 3f, 2)
-            }
-            prefs.edit().putString("planner_grid", gridObj.toString()).apply()
             box.removeView(ed)
             tv.visibility = android.view.View.VISIBLE
-            activeEditor = null; activeCellContainer = null; activeDisplayTv = null; activeKey = null
+            activeEditor = null; activeBox = null; activeTv = null; activeOnCommit = null
+            cb?.invoke(txt)
         }
 
-        val vScroll = ScrollView(this)
-        val hScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = true }
-        val table = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
 
-        // Header Row: Time | Day + Date
-        val headerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        headerRow.addView(TextView(this).apply {
+        fun openInlineEdit(box: FrameLayout, tv: TextView, initial: String, onCommit: (String) -> Unit) {
+            commitActive()
+            tv.visibility = android.view.View.GONE
+            val ed = EditText(this@MainActivity).apply {
+                setText(initial)
+                setSelection(text.length)
+                textSize = 10f
+                setTextColor(Color.parseColor("#0F172A"))
+                isSingleLine = false
+                maxLines = 4
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                gravity = Gravity.TOP or Gravity.START
+                background = roundedBg("#FFFFFF", "#6C5CE7", 2f, 3)
+                setPadding(6, 6, 6, 6)
+                setOnFocusChangeListener { _, hasFocus -> if (!hasFocus) commitActive() }
+            }
+            box.addView(ed, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            activeEditor = ed; activeBox = box; activeTv = tv; activeOnCommit = onCommit
+            ed.requestFocus()
+            ed.post { imm.showSoftInput(ed, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
+        }
+
+        fun cellBgFor(cellKey: String, textVal: String, isPast: Boolean): GradientDrawable {
+            val st = statusObj.optString(cellKey, "")
+            return when {
+                st == "done" -> roundedBg("#E6F9ED", "#86EFAC", 2f, 2)      // Ekdam halka Green
+                st == "missed" -> roundedBg("#FDECEC", "#FCA5A5", 2f, 2)    // Ekdam halka Red
+                isPast && textVal.isNotEmpty() -> roundedBg("#FFF1F2", "#FECDD3", 2f, 2) // Past incomplete halka Red
+                else -> roundedBg("#FFFFFF", "#CBD5E1", 2f, 1)              // Clean White
+            }
+        }
+
+        // White Sheet Container
+        val vScroll = ScrollView(this).apply { setBackgroundColor(Color.WHITE) }
+        val splitRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.WHITE)
+        }
+
+        // LEFT FROZEN COLUMN (Time / Custom Label)
+        val leftCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+        }
+        leftCol.addView(TextView(this).apply {
             text = "Time"
-            textSize = 11f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            textSize = 11f; gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#6B21A8"))
             setTypeface(null, android.graphics.Typeface.BOLD)
-            background = roundedBg("#8E44AD", "#A29BFE", 4f, 2)
-            setPadding(4, 14, 4, 14)
-        }, LinearLayout.LayoutParams(timeColW, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(1, 1, 1, 2) })
+            background = roundedBg("#F3E8FF", "#D8B4FE", 2f, 2)
+        }, LinearLayout.LayoutParams(timeColW, hdrH))
 
+        for (r in 0 until rows.length()) {
+            val rowBox = FrameLayout(this)
+            val rowTv = TextView(this).apply {
+                text = rows.optString(r, "")
+                hint = "Time..."
+                setHintTextColor(Color.parseColor("#94A3B8"))
+                textSize = 10f; gravity = Gravity.CENTER_VERTICAL
+                setTextColor(Color.parseColor("#334155"))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                background = roundedBg("#F8FAFC", "#CBD5E1", 2f, 1)
+                setPadding(6, 4, 6, 4)
+            }
+            rowTv.setOnClickListener {
+                openInlineEdit(rowBox, rowTv, rows.optString(r, "")) { newVal ->
+                    rows.put(r, newVal)
+                    rowTv.text = newVal
+                    prefs.edit().putString("planner_rows", rows.toString()).apply()
+                }
+            }
+            rowTv.setOnLongClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Delete this row?")
+                    .setPositiveButton("Delete") { _, _ ->
+                        rows.remove(r)
+                        prefs.edit().putString("planner_rows", rows.toString()).apply()
+                        renderSyllabusView()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+                true
+            }
+            rowBox.addView(rowTv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            leftCol.addView(rowBox, LinearLayout.LayoutParams(timeColW, rowH))
+        }
+
+        // RIGHT HORIZONTALLY SCROLLABLE DATES TABLE
+        val hScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = true
+            setBackgroundColor(Color.WHITE)
+        }
+        val rightTable = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+        }
+
+        // Right Header Row (Day + Date)
+        val headerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         dates.forEach { (dKey, dName, dShort) ->
             val isToday = dKey == todayKey
             headerRow.addView(TextView(this).apply {
                 text = "$dName\n$dShort"
                 textSize = 10.5f; gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
+                setTextColor(Color.parseColor(if (isToday) "#4338CA" else "#166534"))
                 setTypeface(null, android.graphics.Typeface.BOLD)
-                background = roundedBg(if (isToday) "#6C5CE7" else "#166534", if (isToday) "#FFFFFF" else "#22C55E", 4f, 2)
-                setPadding(4, 8, 4, 8)
-            }, LinearLayout.LayoutParams(dayColW, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(1, 1, 1, 2) })
+                background = roundedBg(if (isToday) "#E0E7FF" else "#DCFCE7", if (isToday) "#818CF8" else "#86EFAC", 2f, 2)
+            }, LinearLayout.LayoutParams(dayColW, hdrH))
         }
-        table.addView(headerRow)
+        rightTable.addView(headerRow)
 
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-
-        // Data Rows: Lightweight TextViews, tap turns ONLY that cell into an inline EditText
+        // Right Data Rows
         for (r in 0 until rows.length()) {
-            val rowLabel = rows.getString(r)
             val dataRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-
-            dataRow.addView(TextView(this).apply {
-                text = rowLabel
-                textSize = 10f; gravity = Gravity.CENTER_VERTICAL
-                setTextColor(Color.parseColor("#D8B4FE"))
-                setTypeface(null, android.graphics.Typeface.BOLD)
-                background = roundedBg("#1A1E33", "#2E3557", 3f, 2)
-                setPadding(8, 8, 6, 8)
-                minHeight = cellMinH
-                setOnClickListener { commitActiveEditor(); showEditPlannerRowDialog(rows, r) }
-            }, LinearLayout.LayoutParams(timeColW, LinearLayout.LayoutParams.MATCH_PARENT).apply { setMargins(1, 1, 1, 1) })
-
             dates.forEach { (dKey, _, _) ->
                 val cellKey = "${dKey}__${r}"
+                val isPast = try { (dateFmt.parse(dKey)?.before(todayDate)) == true } catch (_: Exception) { false }
                 val initialText = gridObj.optString(cellKey, "")
                 val cellBox = FrameLayout(this)
 
                 val tv = TextView(this).apply {
                     text = initialText
                     textSize = 10f
-                    setTextColor(Color.WHITE)
+                    setTextColor(Color.parseColor("#1E293B"))
                     gravity = Gravity.TOP or Gravity.START
-                    background = roundedBg(if (initialText.isNotEmpty()) "#182238" else "#101322", if (initialText.isNotEmpty()) "#3B4A78" else "#252C48", 3f, 2)
-                    setPadding(8, 8, 8, 8)
-                    minHeight = cellMinH
+                    background = cellBgFor(cellKey, initialText, isPast)
+                    setPadding(6, 6, 6, 6)
                 }
 
+                // Single Tap: Direct Inline Typing
                 tv.setOnClickListener {
-                    commitActiveEditor()
-                    tv.visibility = android.view.View.GONE
-                    val ed = EditText(this@MainActivity).apply {
-                        setText(gridObj.optString(cellKey, ""))
-                        setSelection(text.length)
-                        textSize = 10f
-                        setTextColor(Color.WHITE)
-                        isSingleLine = false
-                        maxLines = 6
-                        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                        gravity = Gravity.TOP or Gravity.START
-                        background = roundedBg("#1E2942", "#6C5CE7", 3f, 3)
-                        setPadding(8, 8, 8, 8)
-                        minHeight = cellMinH
-                        setOnFocusChangeListener { _, hasFocus ->
-                            if (!hasFocus) commitActiveEditor()
-                        }
+                    openInlineEdit(cellBox, tv, gridObj.optString(cellKey, "")) { newVal ->
+                        if (newVal.isEmpty()) gridObj.remove(cellKey) else gridObj.put(cellKey, newVal)
+                        tv.text = newVal
+                        tv.background = cellBgFor(cellKey, newVal, isPast)
+                        prefs.edit().putString("planner_grid", gridObj.toString()).apply()
                     }
-                    cellBox.addView(ed, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-                    activeEditor = ed; activeCellContainer = cellBox; activeDisplayTv = tv; activeKey = cellKey
-                    ed.requestFocus()
-                    ed.post { imm.showSoftInput(ed, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
+                }
+
+                // Long Press: Toggle Halka Green (Done) -> Halka Red (Not Done) -> White (Normal)
+                tv.setOnLongClickListener {
+                    commitActive()
+                    val cur = statusObj.optString(cellKey, "")
+                    val next = when (cur) {
+                        "" -> "done"
+                        "done" -> "missed"
+                        else -> ""
+                    }
+                    if (next.isEmpty()) statusObj.remove(cellKey) else statusObj.put(cellKey, next)
+                    prefs.edit().putString("planner_status", statusObj.toString()).apply()
+                    tv.background = cellBgFor(cellKey, gridObj.optString(cellKey, ""), isPast)
+                    true
                 }
 
                 cellBox.addView(tv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-                dataRow.addView(cellBox, LinearLayout.LayoutParams(dayColW, LinearLayout.LayoutParams.MATCH_PARENT).apply { setMargins(1, 1, 1, 1) })
+                dataRow.addView(cellBox, LinearLayout.LayoutParams(dayColW, rowH))
             }
-            table.addView(dataRow)
+            rightTable.addView(dataRow)
         }
 
-        hScroll.addView(table)
-        vScroll.addView(hScroll)
+        hScroll.addView(rightTable)
+        splitRow.addView(leftCol)
+        splitRow.addView(hScroll, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        vScroll.addView(splitRow)
         root.addView(vScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-    }
-
-    private fun showAddPlannerRowDialog() {
-        val input = EditText(this).apply { hint = "Time slot or row (e.g. 5am to 7am, Revision)" }
-        AlertDialog.Builder(this)
-            .setTitle("Add Planner Row")
-            .setView(input)
-            .setPositiveButton("Add") { _, _ ->
-                val v = input.text.toString().trim()
-                if (v.isNotEmpty()) {
-                    val rows = getPlannerRows()
-                    rows.put(v)
-                    prefs.edit().putString("planner_rows", rows.toString()).apply()
-                    renderSyllabusView()
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun showEditPlannerRowDialog(rows: JSONArray, idx: Int) {
-        val input = EditText(this).apply { setText(rows.getString(idx)) }
-        AlertDialog.Builder(this)
-            .setTitle("Edit Time Slot")
-            .setView(input)
-            .setPositiveButton("Save") { _, _ ->
-                val v = input.text.toString().trim()
-                if (v.isNotEmpty()) {
-                    rows.put(idx, v)
-                    prefs.edit().putString("planner_rows", rows.toString()).apply()
-                    renderSyllabusView()
-                }
-            }
-            .setNeutralButton("Delete Row") { _, _ ->
-                rows.remove(idx)
-                prefs.edit().putString("planner_rows", rows.toString()).apply()
-                renderSyllabusView()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     // ==================== #10 & #11: BACKUP, RESTORE & SETTINGS ====================
@@ -1653,6 +1680,7 @@ class MainActivity : AppCompatActivity() {
                     if (obj.has("planner_notes")) ed.putString("planner_notes", obj.getJSONArray("planner_notes").toString())
                     if (obj.has("planner_grid")) ed.putString("planner_grid", obj.getJSONObject("planner_grid").toString())
                     if (obj.has("planner_rows")) ed.putString("planner_rows", obj.getJSONArray("planner_rows").toString())
+                    if (obj.has("planner_status")) ed.putString("planner_status", obj.getJSONObject("planner_status").toString())
                     ed.apply()
                     renderTab()
                     Toast.makeText(this, "Restore successful!", Toast.LENGTH_SHORT).show()
