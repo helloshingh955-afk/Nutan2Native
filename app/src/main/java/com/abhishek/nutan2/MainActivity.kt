@@ -52,7 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var boardOffsetDays = -5
     private var selectedCalDate = ""
     private var plannerFolderFilter = "ALL"
-    private var plannerOffsetDays = -2
+    private var plannerOffsetDays = -7
     private var searchQuery = ""
     private var activeTaskId: Long = -1L
 
@@ -340,6 +340,7 @@ class MainActivity : AppCompatActivity() {
 
     // ==================== 1. TASKS TAB (FIFO + #3 Recurring + #4 Overdue Reschedule) ====================
     private fun renderTasksView() {
+        container.removeAllViews()
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         // Date Strip
@@ -767,6 +768,7 @@ class MainActivity : AppCompatActivity() {
 
     // ==================== 2. T/S TAB (Standalone Multi-Timers + #8 Habit Tracker) ====================
     private fun renderTSView() {
+        container.removeAllViews()
         val scroll = ScrollView(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -917,6 +919,7 @@ class MainActivity : AppCompatActivity() {
 
     // ==================== 3. CALENDAR TAB ====================
     private fun renderCalendarView() {
+        container.removeAllViews()
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, 8) }
         modeRow.addView(makePill("Heatmap", if (!showDateBoard) "#6C5CE7" else "#1E2238") {
@@ -1218,6 +1221,7 @@ class MainActivity : AppCompatActivity() {
 
     // ==================== 4. COUNTDOWN TAB ====================
     private fun renderCountdownView() {
+        container.removeAllViews()
         val scroll = ScrollView(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val dailyTarget = prefs.getInt("daily_target_hrs", 8)
@@ -1295,6 +1299,7 @@ class MainActivity : AppCompatActivity() {
 
     // ==================== 5. SYLLABUS TAB ====================
     private fun renderSyllabusView() {
+        container.removeAllViews()
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, 8) }
         modeRow.addView(makePill("Syllabus Vault", if (!showPlannerNotes) "#6C5CE7" else "#1E2238") {
@@ -1382,7 +1387,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     
-    // ==================== NOTION-STYLE CONTINUOUS PLANNER TABLE ====================
+    // ==================== NOTION-STYLE CONTINUOUS PLANNER TABLE (DIRECT INPUT) ====================
     private fun getPlannerRows(): JSONArray {
         val raw = prefs.getString("planner_rows", null)
         if (raw != null) return JSONArray(raw)
@@ -1398,7 +1403,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderPlannerNotesView(root: LinearLayout) {
-        // Navigation Bar: History | Today | Future | + Row
         val navRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, 8)
@@ -1408,7 +1412,7 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, 4, 0) })
 
         navRow.addView(makePill("Today", "#6C5CE7") {
-            plannerOffsetDays = -2; renderSyllabusView()
+            plannerOffsetDays = -7; renderSyllabusView()
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply { setMargins(2, 0, 2, 0) })
 
         navRow.addView(makePill("+15d ▶", "#1E2238") {
@@ -1426,82 +1430,95 @@ class MainActivity : AppCompatActivity() {
         val dayFmt = SimpleDateFormat("EEE", Locale.getDefault())
         val shortDateFmt = SimpleDateFormat("dd MMM", Locale.getDefault())
 
-        // Continuous 16-day window (horizontally scrollable, vertically scrollable)
-        val dates = mutableListOf<Triple<String, String, String>>() // key, DayName, dd MMM
+        // 22-day continuous window (7 past + today + 14 future by default)
+        val dates = mutableListOf<Triple<String, String, String>>()
         val cal = Calendar.getInstance()
         cal.add(Calendar.DAY_OF_YEAR, plannerOffsetDays)
-        for (i in 0..15) {
+        for (i in 0..21) {
             dates.add(Triple(dateFmt.format(cal.time), dayFmt.format(cal.time), shortDateFmt.format(cal.time)))
             cal.add(Calendar.DAY_OF_YEAR, 1)
         }
 
-        val timeColW = (92 * resources.displayMetrics.density).toInt()
-        val dayColW = (118 * resources.displayMetrics.density).toInt()
-        val cellMinH = (56 * resources.displayMetrics.density).toInt()
+        val d = resources.displayMetrics.density
+        val timeColW = (84 * d).toInt()
+        val dayColW = (112 * d).toInt()
+        val cellMinH = (54 * d).toInt()
 
         val vScroll = ScrollView(this)
         val hScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = true }
         val table = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        // Header Row: [Time] | [Mon / 28 Dec] | [Tue / 29 Dec] | [Wed / 30 Dec] ...
+        // Header Row: Time | Day + Date
         val headerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         headerRow.addView(TextView(this).apply {
             text = "Time"
-            textSize = 12f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            textSize = 11f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
             setTypeface(null, android.graphics.Typeface.BOLD)
             background = roundedBg("#8E44AD", "#A29BFE", 4f, 2)
-            setPadding(6, 16, 6, 16)
+            setPadding(4, 14, 4, 14)
         }, LinearLayout.LayoutParams(timeColW, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(1, 1, 1, 2) })
 
         dates.forEach { (dKey, dName, dShort) ->
             val isToday = dKey == todayKey
             headerRow.addView(TextView(this).apply {
                 text = "$dName\n$dShort"
-                textSize = 11f; gravity = Gravity.CENTER
-                setTextColor(if (isToday) Color.WHITE else Color.parseColor("#E2E8F0"))
+                textSize = 10.5f; gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 background = roundedBg(if (isToday) "#6C5CE7" else "#166534", if (isToday) "#FFFFFF" else "#22C55E", 4f, 2)
-                setPadding(6, 10, 6, 10)
+                setPadding(4, 8, 4, 8)
             }, LinearLayout.LayoutParams(dayColW, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(1, 1, 1, 2) })
         }
         table.addView(headerRow)
 
-        // Data Rows (Time Slot + Day Cells)
+        // Data Rows with DIRECT INLINE EditText (No Popup)
         for (r in 0 until rows.length()) {
             val rowLabel = rows.getString(r)
             val dataRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 
-            // Left Time Slot Cell (Tap to edit/delete row)
             dataRow.addView(TextView(this).apply {
                 text = rowLabel
-                textSize = 11f; gravity = Gravity.CENTER_VERTICAL
+                textSize = 10f; gravity = Gravity.CENTER_VERTICAL
                 setTextColor(Color.parseColor("#D8B4FE"))
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 background = roundedBg("#1A1E33", "#2E3557", 3f, 2)
-                setPadding(12, 10, 8, 10)
+                setPadding(8, 8, 6, 8)
                 minHeight = cellMinH
                 setOnClickListener { showEditPlannerRowDialog(rows, r) }
             }, LinearLayout.LayoutParams(timeColW, LinearLayout.LayoutParams.MATCH_PARENT).apply { setMargins(1, 1, 1, 1) })
 
-            // Cells for each Date column
-            dates.forEach { (dKey, dName, dShort) ->
+            dates.forEach { (dKey, _, _) ->
                 val cellKey = "${dKey}__${r}"
-                val cellText = gridObj.optString(cellKey, "")
-                val hasContent = cellText.isNotEmpty()
-                dataRow.addView(TextView(this).apply {
-                    text = cellText
-                    hint = "+"
-                    setHintTextColor(Color.parseColor("#2A3150"))
-                    textSize = 11f
-                    gravity = if (hasContent) Gravity.TOP or Gravity.START else Gravity.CENTER
+                val initialText = gridObj.optString(cellKey, "")
+                val cellEdit = EditText(this).apply {
+                    setText(initialText)
+                    textSize = 10f
                     setTextColor(Color.WHITE)
-                    background = roundedBg(if (hasContent) "#182238" else "#101322", "#252C48", 3f, 2)
-                    setPadding(10, 10, 10, 10)
+                    setHintTextColor(Color.parseColor("#2A3150"))
+                    isSingleLine = false
+                    maxLines = 6
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    gravity = Gravity.TOP or Gravity.START
+                    background = roundedBg(if (initialText.isNotEmpty()) "#182238" else "#101322", "#252C48", 3f, 2)
+                    setPadding(8, 8, 8, 8)
                     minHeight = cellMinH
-                    setOnClickListener {
-                        showEditPlannerCellDialog(gridObj, cellKey, "$dName $dShort • $rowLabel")
-                    }
-                }, LinearLayout.LayoutParams(dayColW, LinearLayout.LayoutParams.MATCH_PARENT).apply { setMargins(1, 1, 1, 1) })
+                    addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                        override fun afterTextChanged(s: Editable?) {
+                            val v = s?.toString() ?: ""
+                            if (v.trim().isEmpty()) {
+                                gridObj.remove(cellKey)
+                                background = roundedBg("#101322", "#252C48", 3f, 2)
+                            } else {
+                                gridObj.put(cellKey, v)
+                                background = roundedBg("#182238", "#3B4A78", 3f, 2)
+                            }
+                            prefs.edit().putString("planner_grid", gridObj.toString()).apply()
+                        }
+                    })
+                }
+                dataRow.addView(cellEdit, LinearLayout.LayoutParams(dayColW, LinearLayout.LayoutParams.MATCH_PARENT).apply { setMargins(1, 1, 1, 1) })
             }
             table.addView(dataRow)
         }
@@ -1509,31 +1526,6 @@ class MainActivity : AppCompatActivity() {
         hScroll.addView(table)
         vScroll.addView(hScroll)
         root.addView(vScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-    }
-
-    private fun showEditPlannerCellDialog(gridObj: JSONObject, cellKey: String, title: String) {
-        val input = EditText(this).apply {
-            setText(gridObj.optString(cellKey, ""))
-            hint = "Write plan (e.g. grammar 1, mock full)..."
-            minLines = 3
-            gravity = Gravity.TOP
-        }
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(input)
-            .setPositiveButton("Save") { _, _ ->
-                val v = input.text.toString().trim()
-                if (v.isEmpty()) gridObj.remove(cellKey) else gridObj.put(cellKey, v)
-                prefs.edit().putString("planner_grid", gridObj.toString()).apply()
-                renderSyllabusView()
-            }
-            .setNeutralButton("Clear") { _, _ ->
-                gridObj.remove(cellKey)
-                prefs.edit().putString("planner_grid", gridObj.toString()).apply()
-                renderSyllabusView()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun showAddPlannerRowDialog() {
