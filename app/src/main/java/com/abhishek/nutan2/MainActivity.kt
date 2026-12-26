@@ -44,6 +44,8 @@ class MainActivity : AppCompatActivity() {
     private var selectedDate: String = ""
     private var syllabusFilter = "ALL"
     private var showPlannerNotes = false
+    private var showDateBoard = false
+    private var boardOffsetDays = -5
     private var plannerFolderFilter = "ALL"
     private var searchQuery = ""
     private var activeTaskId: Long = -1L
@@ -691,6 +693,24 @@ class MainActivity : AppCompatActivity() {
 
     // ==================== 3. CALENDAR TAB ====================
     private fun renderCalendarView() {
+        val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, 8) }
+        modeRow.addView(Button(this).apply {
+            text = "Heatmap"; textSize = 11f; setAllCaps(false); setTextColor(Color.WHITE)
+            setBackgroundColor(if (!showDateBoard) Color.parseColor("#6C5CE7") else Color.parseColor("#23273E"))
+            setOnClickListener { showDateBoard = false; renderCalendarView() }
+        }, LinearLayout.LayoutParams(0, 80, 1f).apply { setMargins(0, 0, 4, 0) })
+        modeRow.addView(Button(this).apply {
+            text = "Board (Dates →)"; textSize = 11f; setAllCaps(false); setTextColor(Color.WHITE)
+            setBackgroundColor(if (showDateBoard) Color.parseColor("#6C5CE7") else Color.parseColor("#23273E"))
+            setOnClickListener { showDateBoard = true; renderCalendarView() }
+        }, LinearLayout.LayoutParams(0, 80, 1f).apply { setMargins(4, 0, 0, 0) })
+        outer.addView(modeRow)
+        if (showDateBoard) {
+            renderHorizontalDateBoard(outer)
+            container.addView(outer)
+            return
+        }
         val scroll = ScrollView(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(4, 4, 4, 24) }
 
@@ -755,7 +775,155 @@ class MainActivity : AppCompatActivity() {
         }
 
         scroll.addView(root)
-        container.addView(scroll)
+        outer.addView(scroll)
+        container.addView(outer)
+    }
+
+    // ==================== HORIZONTAL CONTINUOUS DATE BOARD (HISTORY + FUTURE) ====================
+    private fun renderHorizontalDateBoard(outer: LinearLayout) {
+        // Simple navigation bar: History (-15d) | Today | Future (+15d)
+        val navRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, 8)
+        }
+        navRow.addView(Button(this).apply {
+            text = "◀ -15d History"; textSize = 10f; setAllCaps(false); setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#23273E"))
+            setOnClickListener { boardOffsetDays -= 15; renderCalendarView() }
+        }, LinearLayout.LayoutParams(0, 74, 1f).apply { setMargins(0, 0, 4, 0) })
+
+        navRow.addView(Button(this).apply {
+            text = "Today"; textSize = 10f; setAllCaps(false); setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#6C5CE7"))
+            setOnClickListener { boardOffsetDays = -5; renderCalendarView() }
+        }, LinearLayout.LayoutParams(0, 74, 0.7f).apply { setMargins(2, 0, 2, 0) })
+
+        navRow.addView(Button(this).apply {
+            text = "+15d Future ▶"; textSize = 10f; setAllCaps(false); setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#23273E"))
+            setOnClickListener { boardOffsetDays += 15; renderCalendarView() }
+        }, LinearLayout.LayoutParams(0, 74, 1f).apply { setMargins(4, 0, 0, 0) })
+        outer.addView(navRow)
+
+        val hScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = true }
+        val columnsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(4, 4, 4, 16) }
+
+        val arr = JSONArray(prefs.getString("tasks", "[]"))
+        val todayStr = studyDayKey()
+        val todayDate = try { dateFmt.parse(todayStr) } catch (_: Exception) { Date() }
+        val headerFmt = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+
+        // Render 15-day window starting from boardOffsetDays (superfast, 0 lag)
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, boardOffsetDays)
+
+        val grouped = HashMap<String, MutableList<Pair<Int, JSONObject>>>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val d = o.optString("date", todayStr)
+            grouped.getOrPut(d) { mutableListOf() }.add(i to o)
+        }
+
+        for (dayIdx in 0..14) {
+            val dKey = dateFmt.format(cal.time)
+            val dLabel = headerFmt.format(cal.time)
+            val isToday = dKey == todayStr
+            val isPast = try { (dateFmt.parse(dKey)?.before(todayDate)) == true } catch (_: Exception) { false }
+
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Color.parseColor("#121524"))
+                setPadding(10, 10, 10, 10)
+            }
+            col.addView(TextView(this).apply {
+                text = if (isToday) "$dLabel (Today)" else dLabel
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setBackgroundColor(Color.parseColor(if (isToday) "#6C5CE7" else "#23273E"))
+                setPadding(10, 14, 10, 14)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(0, 0, 0, 8)
+            })
+
+            val vScroll = ScrollView(this)
+            val taskList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+            val dayTasks = grouped[dKey] ?: emptyList()
+            for ((_, obj) in dayTasks) {
+                val done = obj.optBoolean("done", false)
+                val title = obj.optString("title", "")
+                val sub = obj.optString("sub", "M")
+                if (searchQuery.isNotEmpty() && !title.lowercase().contains(searchQuery)) continue
+
+                val bgColor = when {
+                    done -> "#1A3A2E"   // Halka Green (Done)
+                    isPast -> "#361E24" // Halka Red (Past Incomplete)
+                    else -> "#1C2035"   // Dark (Today / Future)
+                }
+
+                val card = TextView(this).apply {
+                    text = "[$sub] $title"
+                    textSize = 12f
+                    setTextColor(if (done) Color.parseColor("#A7F3D0") else if (isPast) Color.parseColor("#FECACA") else Color.WHITE)
+                    if (done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+                    setBackgroundColor(Color.parseColor(bgColor))
+                    setPadding(16, 16, 16, 16)
+                    setOnClickListener {
+                        obj.put("done", !done)
+                        prefs.edit().putString("tasks", arr.toString()).apply()
+                        renderCalendarView()
+                    }
+                }
+                taskList.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(0, 0, 0, 8)
+                })
+            }
+
+            taskList.addView(Button(this).apply {
+                text = "+ Add Task"
+                textSize = 11f
+                setAllCaps(false)
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.parseColor("#00B894"))
+                setOnClickListener {
+                    val input = EditText(this@MainActivity).apply { hint = "Task for $dLabel..." }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Add Task • $dLabel")
+                        .setView(input)
+                        .setPositiveButton("Add") { _, _ ->
+                            val txt = input.text.toString().trim()
+                            if (txt.isNotEmpty()) {
+                                val latest = JSONArray(prefs.getString("tasks", "[]"))
+                                latest.put(JSONObject().apply {
+                                    put("sub", currentSubject)
+                                    put("title", txt)
+                                    put("ts", System.currentTimeMillis())
+                                    put("date", dKey)
+                                    put("done", false)
+                                    put("secs", 0L)
+                                    put("recur", "None")
+                                })
+                                prefs.edit().putString("tasks", latest.toString()).apply()
+                                renderCalendarView()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 80).apply { setMargins(0, 6, 0, 12) })
+
+            vScroll.addView(taskList)
+            col.addView(vScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            columnsRow.addView(col, LinearLayout.LayoutParams(420, LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                setMargins(6, 0, 6, 0)
+            })
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+
+        hScroll.addView(columnsRow)
+        outer.addView(hScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
     // ==================== 4. COUNTDOWN TAB ====================
