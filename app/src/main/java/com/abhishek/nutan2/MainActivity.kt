@@ -1428,7 +1428,7 @@ class MainActivity : AppCompatActivity() {
 
         navRow.addView(makePill("+ Row", "#00B894") {
             val rows = getPlannerRows()
-            rows.put("") // Add blank row directly, no popup
+            rows.put("")
             prefs.edit().putString("planner_rows", rows.toString()).apply()
             renderSyllabusView()
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply { setMargins(2, 0, 0, 0) })
@@ -1445,7 +1445,7 @@ class MainActivity : AppCompatActivity() {
         val dates = mutableListOf<Triple<String, String, String>>()
         val cal = Calendar.getInstance()
         cal.add(Calendar.DAY_OF_YEAR, plannerOffsetDays)
-        for (i in 0..13) {
+        for (idx in 0..13) {
             dates.add(Triple(dateFmt.format(cal.time), dayFmt.format(cal.time), shortDateFmt.format(cal.time)))
             cal.add(Calendar.DAY_OF_YEAR, 1)
         }
@@ -1456,7 +1456,6 @@ class MainActivity : AppCompatActivity() {
         val hdrH = (44 * d).toInt()
         val rowH = (58 * d).toInt()
 
-        // Single active inline editor for zero lag
         var activeEditor: EditText? = null
         var activeBox: FrameLayout? = null
         var activeTv: TextView? = null
@@ -1501,21 +1500,19 @@ class MainActivity : AppCompatActivity() {
         fun cellBgFor(cellKey: String, textVal: String, isPast: Boolean): GradientDrawable {
             val st = statusObj.optString(cellKey, "")
             return when {
-                st == "done" -> roundedBg("#E6F9ED", "#86EFAC", 2f, 2)      // Ekdam halka Green
-                st == "missed" -> roundedBg("#FDECEC", "#FCA5A5", 2f, 2)    // Ekdam halka Red
-                isPast && textVal.isNotEmpty() -> roundedBg("#FFF1F2", "#FECDD3", 2f, 2) // Past incomplete halka Red
-                else -> roundedBg("#FFFFFF", "#CBD5E1", 2f, 1)              // Clean White
+                st == "done" -> roundedBg("#E6F9ED", "#86EFAC", 2f, 2)
+                st == "missed" -> roundedBg("#FDECEC", "#FCA5A5", 2f, 2)
+                isPast && textVal.isNotEmpty() -> roundedBg("#FFF1F2", "#FECDD3", 2f, 2)
+                else -> roundedBg("#FFFFFF", "#CBD5E1", 2f, 1)
             }
         }
 
-        // White Sheet Container
         val vScroll = ScrollView(this).apply { setBackgroundColor(Color.WHITE) }
         val splitRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(Color.WHITE)
         }
 
-        // LEFT FROZEN COLUMN (Time / Custom Label)
         val leftCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.WHITE)
@@ -1563,7 +1560,6 @@ class MainActivity : AppCompatActivity() {
             leftCol.addView(rowBox, LinearLayout.LayoutParams(timeColW, rowH))
         }
 
-        // RIGHT HORIZONTALLY SCROLLABLE DATES TABLE
         val hScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = true
             setBackgroundColor(Color.WHITE)
@@ -1573,7 +1569,6 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.WHITE)
         }
 
-        // Right Header Row (Day + Date)
         val headerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         dates.forEach { (dKey, dName, dShort) ->
             val isToday = dKey == todayKey
@@ -1587,7 +1582,6 @@ class MainActivity : AppCompatActivity() {
         }
         rightTable.addView(headerRow)
 
-        // Right Data Rows
         for (r in 0 until rows.length()) {
             val dataRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             dates.forEach { (dKey, _, _) ->
@@ -1605,7 +1599,6 @@ class MainActivity : AppCompatActivity() {
                     setPadding(6, 6, 6, 6)
                 }
 
-                // Single Tap: Direct Inline Typing
                 tv.setOnClickListener {
                     openInlineEdit(cellBox, tv, gridObj.optString(cellKey, "")) { newVal ->
                         if (newVal.isEmpty()) gridObj.remove(cellKey) else gridObj.put(cellKey, newVal)
@@ -1615,7 +1608,6 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Long Press: Toggle Halka Green (Done) -> Halka Red (Not Done) -> White (Normal)
                 tv.setOnLongClickListener {
                     commitActive()
                     val cur = statusObj.optString(cellKey, "")
