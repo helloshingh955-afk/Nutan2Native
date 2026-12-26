@@ -1,11 +1,15 @@
 package com.abhishek.nutan2
 
+import android.app.AlarmManager
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -39,6 +43,8 @@ class MainActivity : AppCompatActivity() {
     private var taskFilter = "TODAY"
     private var selectedDate: String = ""
     private var syllabusFilter = "ALL"
+    private var showPlannerNotes = false
+    private var plannerFolderFilter = "ALL"
     private var searchQuery = ""
     private var activeTaskId: Long = -1L
 
@@ -59,7 +65,7 @@ class MainActivity : AppCompatActivity() {
                 subjectSeconds[currentSubject] = next
                 timerDisplay.text = NativeEngine.formatTime(next)
                 updateExtraPill()
-                saveDailySeconds(todayKey(), currentSubject, next)
+                saveDailySeconds(studyDayKey(), currentSubject, next)
                 if (activeTaskId != -1L) incrementTaskTime(activeTaskId)
                 saveTimers()
             }
@@ -73,7 +79,10 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        selectedDate = todayKey()
+        check5AMAutoReset()
+        scheduleWeeklyBackup()
+
+        selectedDate = studyDayKey()
         loadTimers()
         ensureDefaultRevisionStages()
         ensureDefaultExam()
@@ -95,9 +104,8 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) {}
         })
 
-        extraPill.setOnClickListener {
-            showBackupDialog()
-        }
+        // Top X pill opens Backup / Restore / Settings menu
+        extraPill.setOnClickListener { showUtilityMenu() }
 
         setupSubjectRow()
         setupTabs()
@@ -106,6 +114,7 @@ class MainActivity : AppCompatActivity() {
             isRunning = !isRunning
             btnStart.text = if (isRunning) "Pause" else "Start"
             btnStart.setBackgroundColor(Color.parseColor(if (isRunning) "#D63031" else "#00B894"))
+            toggleForegroundService(isRunning)
             if (!isRunning) activeTaskId = -1L
             if (activeTab == "TASKS") renderTasksView()
         }
@@ -120,7 +129,85 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun todayKey(): String = dateFmt.format(Date())
+    // ==================== #9: 5AM Study-Day Auto-Reset ====================
+    private fun studyDayKey(): String {
+        val resetHour = prefs.getInt("reset_hour", 5)
+        val cal = Calendar.getInstance()
+        if (cal.get(Calendar.HOUR_OF_DAY) < resetHour) {
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+        }
+        return dateFmt.format(cal.time)
+    }
+
+    private fun check5AMAutoReset() {
+        val today = studyDayKey()
+        val last = prefs.getString("last_study_day", today)
+        if (last != today) {
+            val ed = prefs.edit()
+            subjects.forEach { (code, _) -> ed.putLong("sec_$code", 0L) }
+            ed.putString("last_study_day", today)
+            ed.apply()
+        } else if (!prefs.contains("last_study_day")) {
+            prefs.edit().putString("last_study_day", today).apply()
+        }
+    }
+
+    // ==================== #6: Foreground Service Helper ====================
+    private fun toggleForegroundService(start: Boolean) {
+        val intent = Intent(this, TimerForegroundService::class.java).apply {
+            action = if (start) "START" else "STOP"
+            putExtra("sub", currentSubject)
+        }
+        try {
+            if (start) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+                else startService(intent)
+            } else {
+                startService(intent)
+            }
+        } catch (_: Exception) {}
+    }
+
+    // ==================== #7: Task Alarm Helper ====================
+    private fun scheduleTaskAlarm(title: String, sub: String, minutesFromNow: Int) {
+        if (minutesFromNow <= 0) return
+        val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(this, TaskAlarmReceiver::class.java).apply {
+            putExtra("title", title)
+            putExtra("sub", sub)
+        }
+        val pi = PendingIntent.getBroadcast(
+            this, (System.currentTimeMillis() % 100000).toInt(),
+            intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val triggerAt = System.currentTimeMillis() + minutesFromNow * 60_000L
+        try {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        } catch (_: Exception) {
+            am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        }
+    }
+
+    // ==================== #10: Weekly Auto-Backup Override ====================
+    private fun scheduleWeeklyBackup() {
+        val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(this, WeeklyBackupReceiver::class.java)
+        val pi = PendingIntent.getBroadcast(
+            this, 9001, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val interval = AlarmManager.INTERVAL_DAY * 7
+        val last = prefs.getLong("last_backup_ts", 0L)
+        if (System.currentTimeMillis() - last > interval) {
+            try { WeeklyBackupReceiver.performOverrideBackup(this) } catch (_: Exception) {}
+        }
+        am.setInexactRepeating(
+            AlarmManager.RTC_WAKEUP,
+            System.currentTimeMillis() + interval,
+            interval,
+            pi
+        )
+    }
 
     private fun updateExtraPill() {
         val xm = (subjectSeconds["X"] ?: 0L) / 60L
@@ -190,7 +277,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== 1. TASKS TAB (FIFO + Date Strip + Filters) ====================
+    // ==================== 1. TASKS TAB (FIFO + #3 Recurring + #4 Overdue Reschedule) ====================
     private fun renderTasksView() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -246,11 +333,10 @@ class MainActivity : AppCompatActivity() {
         fRow.addView(addBtn, LinearLayout.LayoutParams(0, 92, 1f).apply { setMargins(4, 0, 4, 0) })
         root.addView(fRow)
 
-        // Task List (FIFO order: oldest on top, newest at bottom)
         val scroll = ScrollView(this)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val arr = JSONArray(prefs.getString("tasks", "[]"))
-        val today = todayKey()
+        val today = studyDayKey()
 
         for (i in 0 until arr.length()) {
             val obj = arr.getJSONObject(i)
@@ -260,11 +346,13 @@ class MainActivity : AppCompatActivity() {
             val sub = obj.getString("sub")
             val tid = obj.getLong("ts")
             val secs = obj.optLong("secs", 0L)
+            val recur = obj.optString("recur", "None")
 
             if (searchQuery.isNotEmpty() && !title.lowercase().contains(searchQuery)) continue
+            val isMissed = !done && date < today
             val show = when (taskFilter) {
-                "TODAY" -> date == selectedDate
-                "MISSED" -> !done && date < today
+                "TODAY" -> date == selectedDate || (recur == "Daily" && selectedDate >= date)
+                "MISSED" -> isMissed
                 else -> true
             }
             if (!show) continue
@@ -278,21 +366,16 @@ class MainActivity : AppCompatActivity() {
 
             // Up/Down Reorder
             val mvCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            val upBtn = TextView(this).apply {
-                text = "▲"
-                setTextColor(Color.parseColor("#8A92B2"))
-                textSize = 11f
+            mvCol.addView(TextView(this).apply {
+                text = "▲"; setTextColor(Color.parseColor("#8A92B2")); textSize = 11f
                 setPadding(8, 2, 8, 2)
                 setOnClickListener { if (i > 0) swapTasks(arr, i, i - 1) }
-            }
-            val dnBtn = TextView(this).apply {
-                text = "▼"
-                setTextColor(Color.parseColor("#8A92B2"))
-                textSize = 11f
+            })
+            mvCol.addView(TextView(this).apply {
+                text = "▼"; setTextColor(Color.parseColor("#8A92B2")); textSize = 11f
                 setPadding(8, 2, 8, 2)
                 setOnClickListener { if (i < arr.length() - 1) swapTasks(arr, i, i + 1) }
-            }
-            mvCol.addView(upBtn); mvCol.addView(dnBtn)
+            })
             card.addView(mvCol)
 
             // Checkbox
@@ -316,18 +399,34 @@ class MainActivity : AppCompatActivity() {
             }
             card.addView(badge, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(6, 0, 12, 0) })
 
-            // Title & Time
+            // Title & Meta
             val tv = TextView(this).apply {
                 val mins = secs / 60
-                val hh = mins / 60
-                val mm = mins % 60
-                text = "$title\n${String.format("%02d:%02d", hh, mm)} • $date"
+                val recurTag = if (recur != "None") " • ↻$recur" else ""
+                text = "$title\n${String.format("%02d:%02d", mins / 60, mins % 60)} • $date$recurTag"
                 setTextColor(if (done) Color.parseColor("#8A92B2") else Color.WHITE)
                 textSize = 13f
                 if (done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
                 setOnClickListener { showEditTaskDialog(arr, i) }
             }
             card.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+            // #4 Overdue Quick Reschedule button
+            if (isMissed) {
+                val mvToday = Button(this).apply {
+                    text = "Today"
+                    textSize = 9f
+                    setAllCaps(false)
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#F59E0B"))
+                    setOnClickListener {
+                        obj.put("date", today)
+                        prefs.edit().putString("tasks", arr.toString()).apply()
+                        renderTasksView()
+                    }
+                }
+                card.addView(mvToday, LinearLayout.LayoutParams(118, 82).apply { setMargins(4, 0, 4, 0) })
+            }
 
             // Play Button
             val playBtn = Button(this).apply {
@@ -339,14 +438,16 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener {
                     if (playingThis) {
                         isRunning = false; activeTaskId = -1L; btnStart.text = "Start"
+                        toggleForegroundService(false)
                     } else {
                         currentSubject = sub; activeTaskId = tid; isRunning = true; btnStart.text = "Pause"
+                        toggleForegroundService(true)
                         setupSubjectRow()
                     }
                     renderTasksView()
                 }
             }
-            card.addView(playBtn, LinearLayout.LayoutParams(95, 85).apply { setMargins(4, 0, 4, 0) })
+            card.addView(playBtn, LinearLayout.LayoutParams(90, 82).apply { setMargins(4, 0, 4, 0) })
 
             // Delete
             val delBtn = Button(this).apply {
@@ -360,7 +461,7 @@ class MainActivity : AppCompatActivity() {
                     renderTasksView()
                 }
             }
-            card.addView(delBtn, LinearLayout.LayoutParams(82, 85))
+            card.addView(delBtn, LinearLayout.LayoutParams(78, 82))
 
             list.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 8, 0, 0) })
         }
@@ -392,7 +493,15 @@ class MainActivity : AppCompatActivity() {
     private fun showAddTaskDialog() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 0) }
         val input = EditText(this).apply { hint = "Task title..." }
+        val alarmIn = EditText(this).apply { hint = "Reminder in mins (optional, e.g. 30)" }
+        val recurSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("None", "Daily", "Weekly"))
+        }
         box.addView(input)
+        box.addView(alarmIn)
+        box.addView(TextView(this).apply { text = "Repeat:"; setPadding(0, 14, 0, 4) })
+        box.addView(recurSpinner)
+
         AlertDialog.Builder(this)
             .setTitle("Add Task [$currentSubject] (FIFO: Bottom)")
             .setView(box)
@@ -407,9 +516,12 @@ class MainActivity : AppCompatActivity() {
                         put("date", selectedDate)
                         put("done", false)
                         put("secs", 0L)
+                        put("recur", recurSpinner.selectedItem.toString())
                     }
-                    arr.put(obj) // Always appends to bottom
+                    arr.put(obj) // FIFO: always bottom
                     prefs.edit().putString("tasks", arr.toString()).apply()
+                    val mins = alarmIn.text.toString().trim().toIntOrNull() ?: 0
+                    if (mins > 0) scheduleTaskAlarm(txt, currentSubject, mins)
                     renderTasksView()
                 }
             }
@@ -432,37 +544,25 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ==================== 2. T/S TAB (Standalone Multi-Timers) ====================
+    // ==================== 2. T/S TAB (Standalone Multi-Timers + #8 Habit Tracker) ====================
     private fun renderTSView() {
+        val scroll = ScrollView(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        // Standalone Timers
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val hhmm = EditText(this).apply {
-            hint = "0659"
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            textSize = 13f
-        }
-        val label = EditText(this).apply {
-            hint = "Label..."
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            textSize = 13f
-        }
+        val hhmm = EditText(this).apply { hint = "0659"; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); textSize = 13f }
+        val label = EditText(this).apply { hint = "Label..."; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); textSize = 13f }
         val createBtn = Button(this).apply {
-            text = "+ Create"
-            textSize = 11f
-            setAllCaps(false)
-            setBackgroundColor(Color.parseColor("#6C5CE7"))
-            setTextColor(Color.WHITE)
+            text = "+ Timer"; textSize = 11f; setAllCaps(false)
+            setBackgroundColor(Color.parseColor("#6C5CE7")); setTextColor(Color.WHITE)
             setOnClickListener {
                 val secs = NativeEngine.parseHHMM(hhmm.text.toString().trim())
                 val arr = JSONArray(prefs.getString("ts_timers", "[]"))
                 arr.put(JSONObject().apply {
                     put("id", System.currentTimeMillis())
                     put("label", label.text.toString().trim().ifEmpty { if (secs > 0) "Timer" else "Stopwatch" })
-                    put("isTimer", secs > 0)
-                    put("secs", secs)
-                    put("running", false)
+                    put("isTimer", secs > 0); put("secs", secs); put("running", false)
                 })
                 prefs.edit().putString("ts_timers", arr.toString()).apply()
                 renderTSView()
@@ -473,67 +573,102 @@ class MainActivity : AppCompatActivity() {
         row.addView(createBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 96))
         root.addView(row)
 
-        val purgeBtn = Button(this).apply {
-            text = "24h Purge All"
-            textSize = 11f
-            setAllCaps(false)
-            setBackgroundColor(Color.parseColor("#23273E"))
-            setTextColor(Color.parseColor("#8A92B2"))
-            setOnClickListener {
-                prefs.edit().putString("ts_timers", "[]").apply()
-                renderTSView()
-            }
-        }
-        root.addView(purgeBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 80))
-
-        val scroll = ScrollView(this)
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val arr = JSONArray(prefs.getString("ts_timers", "[]"))
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             val card = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(Color.parseColor("#171A2B"))
-                setPadding(20, 18, 20, 18)
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(Color.parseColor("#171A2B")); setPadding(20, 16, 20, 16)
             }
-            val tv = TextView(this).apply {
+            card.addView(TextView(this).apply {
                 text = "${o.getString("label")}\n${NativeEngine.formatTime(o.getLong("secs"))}"
-                setTextColor(Color.WHITE)
-                textSize = 15f
-            }
-            card.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                setTextColor(Color.WHITE); textSize = 15f
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-            val rBtn = Button(this).apply {
+            card.addView(Button(this).apply {
                 val run = o.getBoolean("running")
-                text = if (run) "Pause" else "Start"
-                textSize = 11f
-                setTextColor(Color.WHITE)
+                text = if (run) "Pause" else "Start"; textSize = 11f; setTextColor(Color.WHITE)
                 setBackgroundColor(Color.parseColor(if (run) "#D63031" else "#00B894"))
                 setOnClickListener {
                     o.put("running", !run)
                     prefs.edit().putString("ts_timers", arr.toString()).apply()
                     renderTSView()
                 }
-            }
-            card.addView(rBtn, LinearLayout.LayoutParams(160, 88).apply { setMargins(6, 0, 6, 0) })
+            }, LinearLayout.LayoutParams(150, 84).apply { setMargins(6, 0, 6, 0) })
 
-            val dBtn = Button(this).apply {
-                text = "✕"
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.parseColor("#472028"))
+            card.addView(Button(this).apply {
+                text = "✕"; setTextColor(Color.WHITE); setBackgroundColor(Color.parseColor("#472028"))
                 setOnClickListener {
-                    arr.remove(i)
-                    prefs.edit().putString("ts_timers", arr.toString()).apply()
+                    arr.remove(i); prefs.edit().putString("ts_timers", arr.toString()).apply()
+                    renderTSView()
+                }
+            }, LinearLayout.LayoutParams(84, 84))
+            root.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 8, 0, 0) })
+        }
+
+        // #8 Daily Habits + Streak Counter
+        root.addView(TextView(this).apply {
+            text = "\nDaily Habits & Streaks"
+            setTextColor(Color.WHITE); textSize = 15f; setPadding(6, 16, 6, 6)
+        })
+        val addHabitBtn = Button(this).apply {
+            text = "+ Add Habit"; textSize = 11f; setAllCaps(false)
+            setBackgroundColor(Color.parseColor("#00B894")); setTextColor(Color.WHITE)
+            setOnClickListener { showAddHabitDialog() }
+        }
+        root.addView(addHabitBtn)
+
+        val hArr = JSONArray(prefs.getString("habits", "[]"))
+        val today = studyDayKey()
+        for (i in 0 until hArr.length()) {
+            val h = hArr.getJSONObject(i)
+            val streak = h.optInt("streak", 0)
+            val lastDone = h.optString("lastDone", "")
+            val doneToday = lastDone == today
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(Color.parseColor("#171A2B")); setPadding(20, 14, 20, 14)
+            }
+            card.addView(TextView(this).apply {
+                text = "${h.getString("name")}  •  🔥 $streak days"
+                setTextColor(Color.WHITE); textSize = 13f
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(Button(this).apply {
+                text = if (doneToday) "Done" else "Check"; textSize = 10f; setAllCaps(false)
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.parseColor(if (doneToday) "#00B894" else "#6C5CE7"))
+                setOnClickListener {
+                    if (!doneToday) {
+                        h.put("streak", streak + 1)
+                        h.put("lastDone", today)
+                        prefs.edit().putString("habits", hArr.toString()).apply()
+                        renderTSView()
+                    }
+                }
+            }, LinearLayout.LayoutParams(140, 80))
+            root.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 8, 0, 0) })
+        }
+
+        scroll.addView(root)
+        container.addView(scroll)
+    }
+
+    private fun showAddHabitDialog() {
+        val input = EditText(this).apply { hint = "Habit (e.g. Typing, Vocab, Exercise)" }
+        AlertDialog.Builder(this)
+            .setTitle("Add Daily Habit")
+            .setView(input)
+            .setPositiveButton("Add") { _, _ ->
+                val txt = input.text.toString().trim()
+                if (txt.isNotEmpty()) {
+                    val arr = JSONArray(prefs.getString("habits", "[]"))
+                    arr.put(JSONObject().apply { put("name", txt); put("streak", 0); put("lastDone", "") })
+                    prefs.edit().putString("habits", arr.toString()).apply()
                     renderTSView()
                 }
             }
-            card.addView(dBtn, LinearLayout.LayoutParams(90, 88))
-            list.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 10, 0, 0) })
-        }
-        scroll.addView(list)
-        root.addView(scroll)
-        container.addView(root)
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun tickStandaloneTimers(): Boolean {
@@ -554,54 +689,40 @@ class MainActivity : AppCompatActivity() {
         return changed
     }
 
-    // ==================== 3. CALENDAR TAB (Heatmap + Spaced Revision) ====================
+    // ==================== 3. CALENDAR TAB ====================
     private fun renderCalendarView() {
         val scroll = ScrollView(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(4, 4, 4, 24) }
 
-        // Study Heatmap Grid (current month)
         val cal = Calendar.getInstance()
         val monthTitle = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(cal.time)
         root.addView(TextView(this).apply {
             text = "Study Heatmap • $monthTitle"
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            setPadding(8, 8, 8, 12)
+            setTextColor(Color.WHITE); textSize = 15f; setPadding(8, 8, 8, 12)
         })
 
         val grid = GridLayout(this).apply { columnCount = 7 }
         val maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
         val ym = SimpleDateFormat("/MM/yyyy", Locale.getDefault()).format(cal.time)
-
         for (d in 1..maxDay) {
             val key = String.format("%02d%s", d, ym)
             val secs = getDailyTotalSeconds(key)
             val lvl = NativeEngine.heatmapLevel(secs)
             val bg = when (lvl) {
-                4 -> "#F1C40F" // 8h+ Yellow
-                3 -> "#00B894"
-                2 -> "#00897B"
-                1 -> "#1E4D45"
-                else -> "#171A2B"
+                4 -> "#F1C40F"; 3 -> "#00B894"; 2 -> "#00897B"; 1 -> "#1E4D45"; else -> "#171A2B"
             }
             val cell = TextView(this).apply {
-                val hrs = String.format("%.1fh", secs / 3600.0)
-                text = if (secs > 0) "$d\n$hrs" else "$d\n-"
-                textSize = 10f
-                gravity = Gravity.CENTER
+                text = if (secs > 0) "$d\n${String.format("%.1fh", secs / 3600.0)}" else "$d\n-"
+                textSize = 10f; gravity = Gravity.CENTER
                 setTextColor(if (lvl == 4) Color.BLACK else Color.WHITE)
-                setBackgroundColor(Color.parseColor(bg))
-                setPadding(4, 10, 4, 10)
+                setBackgroundColor(Color.parseColor(bg)); setPadding(4, 10, 4, 10)
             }
-            val glp = GridLayout.LayoutParams().apply {
-                width = 0; columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                setMargins(3, 3, 3, 3)
-            }
-            grid.addView(cell, glp)
+            grid.addView(cell, GridLayout.LayoutParams().apply {
+                width = 0; columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f); setMargins(3, 3, 3, 3)
+            })
         }
         root.addView(grid)
 
-        // Spaced Revision Model
         root.addView(TextView(this).apply {
             text = "\nSpaced Revision Model"
             setTextColor(Color.WHITE); textSize = 15f; setPadding(8, 12, 8, 8)
@@ -609,18 +730,14 @@ class MainActivity : AppCompatActivity() {
         val revArr = JSONArray(prefs.getString("rev_stages", "[0,1,7,30]"))
         val revRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (i in 0 until revArr.length()) {
-            val tag = TextView(this).apply {
+            revRow.addView(TextView(this).apply {
                 text = "#${i + 1} Day +${revArr.getInt(i)}"
-                setTextColor(Color.WHITE)
-                textSize = 11f
-                setBackgroundColor(Color.parseColor("#23273E"))
-                setPadding(18, 12, 18, 12)
-            }
-            revRow.addView(tag, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(6, 0, 6, 0) })
+                setTextColor(Color.WHITE); textSize = 11f
+                setBackgroundColor(Color.parseColor("#23273E")); setPadding(18, 12, 18, 12)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(6, 0, 6, 0) })
         }
         root.addView(revRow)
 
-        // Subject-Wise Bars
         root.addView(TextView(this).apply {
             text = "\nSubject-Wise Total Study"
             setTextColor(Color.WHITE); textSize = 15f; setPadding(8, 16, 8, 8)
@@ -628,57 +745,48 @@ class MainActivity : AppCompatActivity() {
         val maxSec = maxOf(60L, subjects.filter { it.first != "X" }.maxOf { subjectSeconds[it.first] ?: 0L })
         subjects.filter { it.first != "X" }.forEach { (code, name) ->
             val s = subjectSeconds[code] ?: 0L
-            val label = TextView(this).apply {
+            root.addView(TextView(this).apply {
                 text = String.format("[%s] %s — %.1fh", code, name, s / 3600.0)
-                setTextColor(Color.WHITE); textSize = 12f
-                setPadding(8, 8, 8, 2)
-            }
-            val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100
-                progress = ((s * 100) / maxSec).toInt()
-            }
-            root.addView(label); root.addView(bar)
+                setTextColor(Color.WHITE); textSize = 12f; setPadding(8, 8, 8, 2)
+            })
+            root.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100; progress = ((s * 100) / maxSec).toInt()
+            })
         }
 
         scroll.addView(root)
         container.addView(scroll)
     }
 
-    // ==================== 4. COUNTDOWN TAB (Exam Targets & Projection) ====================
+    // ==================== 4. COUNTDOWN TAB ====================
     private fun renderCountdownView() {
         val scroll = ScrollView(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val dailyTarget = prefs.getInt("daily_target_hrs", 8)
 
-        val addExamBtn = Button(this).apply {
-            text = "+ Add Exam Target"
-            setAllCaps(false)
-            setBackgroundColor(Color.parseColor("#6C5CE7"))
-            setTextColor(Color.WHITE)
+        root.addView(Button(this).apply {
+            text = "+ Add Exam Target"; setAllCaps(false)
+            setBackgroundColor(Color.parseColor("#6C5CE7")); setTextColor(Color.WHITE)
             setOnClickListener { showAddExamDialog() }
-        }
-        root.addView(addExamBtn)
+        })
 
         val arr = JSONArray(prefs.getString("exams", "[]"))
         var firstDaysLeft = 26
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            val title = o.getString("title")
-            val targetDate = o.getString("date")
-            val daysLeft = computeDaysLeft(targetDate)
+            val daysLeft = computeDaysLeft(o.getString("date"))
             if (i == 0) firstDaysLeft = daysLeft
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(Color.parseColor("#5B46E8"))
-                setPadding(24, 24, 24, 24)
+                setBackgroundColor(Color.parseColor("#5B46E8")); setPadding(24, 24, 24, 24)
             }
             card.addView(TextView(this).apply {
-                text = "$title  •  $targetDate"
+                text = "${o.getString("title")}  •  ${o.getString("date")}"
                 setTextColor(Color.WHITE); textSize = 14f
             })
             card.addView(TextView(this).apply {
-                text = "$daysLeft Days Left  •  At 8h/day = ${daysLeft * 8} Hrs"
-                setTextColor(Color.WHITE); textSize = 18f
-                setPadding(0, 6, 0, 0)
+                text = "$daysLeft Days Left  •  At ${dailyTarget}h/day = ${daysLeft * dailyTarget} Hrs"
+                setTextColor(Color.WHITE); textSize = 18f; setPadding(0, 6, 0, 0)
             })
             root.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 12, 0, 0) })
         }
@@ -688,15 +796,11 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE); textSize = 14f; setPadding(6, 12, 6, 6)
         })
         subjects.filter { it.first != "X" }.forEach { (code, name) ->
-            val avgDaily = (subjectSeconds[code] ?: 0L)
-            val projHrs = NativeEngine.projectHours(avgDaily, firstDaysLeft)
-            val row = TextView(this).apply {
+            val projHrs = NativeEngine.projectHours(subjectSeconds[code] ?: 0L, firstDaysLeft)
+            root.addView(TextView(this).apply {
                 text = String.format("[%s] %-10s  →  %.1fh projected", code, name, projHrs)
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.parseColor("#171A2B"))
-                setPadding(20, 14, 20, 14)
-            }
-            root.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 6, 0, 0) })
+                setTextColor(Color.WHITE); setBackgroundColor(Color.parseColor("#171A2B")); setPadding(20, 14, 20, 14)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 6, 0, 0) })
         }
 
         scroll.addView(root)
@@ -706,8 +810,7 @@ class MainActivity : AppCompatActivity() {
     private fun computeDaysLeft(ddmmyyyy: String): Int {
         return try {
             val target = dateFmt.parse(ddmmyyyy) ?: return 0
-            val diff = target.time - System.currentTimeMillis()
-            maxOf(0, (diff / (1000L * 60 * 60 * 24)).toInt())
+            maxOf(0, ((target.time - System.currentTimeMillis()) / (1000L * 60 * 60 * 24)).toInt())
         } catch (_: Exception) { 0 }
     }
 
@@ -732,31 +835,37 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ==================== 5. SYLLABUS TAB (Vault + Notes) ====================
+    // ==================== 5. SYLLABUS TAB ====================
     private fun renderSyllabusView() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, 8) }
+        modeRow.addView(Button(this).apply {
+            text = "Syllabus Vault"; textSize = 11f; setAllCaps(false); setTextColor(Color.WHITE)
+            setBackgroundColor(if (!showPlannerNotes) Color.parseColor("#6C5CE7") else Color.parseColor("#23273E"))
+            setOnClickListener { showPlannerNotes = false; renderSyllabusView() }
+        }, LinearLayout.LayoutParams(0, 82, 1f).apply { setMargins(0, 0, 4, 0) })
+        modeRow.addView(Button(this).apply {
+            text = "Planner Notes (Notion)"; textSize = 11f; setAllCaps(false); setTextColor(Color.WHITE)
+            setBackgroundColor(if (showPlannerNotes) Color.parseColor("#6C5CE7") else Color.parseColor("#23273E"))
+            setOnClickListener { showPlannerNotes = true; renderSyllabusView() }
+        }, LinearLayout.LayoutParams(0, 82, 1f).apply { setMargins(4, 0, 0, 0) })
+        root.addView(modeRow)
+        if (showPlannerNotes) { renderPlannerNotesView(root); container.addView(root); return }
         val pillRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("ALL", "M", "E", "R", "G", "K", "C", "O").forEach { code ->
-            val pb = Button(this).apply {
-                text = code
-                textSize = 10f
-                setTextColor(Color.WHITE)
+            pillRow.addView(Button(this).apply {
+                text = code; textSize = 10f; setTextColor(Color.WHITE)
                 setBackgroundColor(if (syllabusFilter == code) Color.parseColor("#6C5CE7") else Color.parseColor("#23273E"))
                 setOnClickListener { syllabusFilter = code; renderSyllabusView() }
-            }
-            pillRow.addView(pb, LinearLayout.LayoutParams(0, 82, 1f).apply { setMargins(2, 0, 2, 0) })
+            }, LinearLayout.LayoutParams(0, 82, 1f).apply { setMargins(2, 0, 2, 0) })
         }
         root.addView(pillRow)
 
-        val addBtn = Button(this).apply {
-            text = "+ Add Syllabus Topic"
-            setAllCaps(false)
-            setBackgroundColor(Color.parseColor("#00B894"))
-            setTextColor(Color.WHITE)
+        root.addView(Button(this).apply {
+            text = "+ Add Syllabus Topic"; setAllCaps(false)
+            setBackgroundColor(Color.parseColor("#00B894")); setTextColor(Color.WHITE)
             setOnClickListener { showAddSyllabusDialog() }
-        }
-        root.addView(addBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 90).apply { setMargins(0, 8, 0, 8) })
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 90).apply { setMargins(0, 8, 0, 8) })
 
         val arr = JSONArray(prefs.getString("syllabus", "[]"))
         val scroll = ScrollView(this)
@@ -768,15 +877,11 @@ class MainActivity : AppCompatActivity() {
             val note = obj.optString("note", "Tap to add Instructions, Source & Link")
             if (syllabusFilter != "ALL" && sub != syllabusFilter) continue
             if (searchQuery.isNotEmpty() && !title.lowercase().contains(searchQuery)) continue
-
-            val tv = TextView(this).apply {
+            list.addView(TextView(this).apply {
                 text = "[$sub] $title\n$note"
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.parseColor("#171A2B"))
-                setPadding(22, 18, 22, 18)
+                setTextColor(Color.WHITE); setBackgroundColor(Color.parseColor("#171A2B")); setPadding(22, 18, 22, 18)
                 setOnClickListener { showEditSyllabusDialog(arr, i) }
-            }
-            list.addView(tv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 8, 0, 0) })
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 8, 0, 0) })
         }
         scroll.addView(list)
         root.addView(scroll)
@@ -793,9 +898,7 @@ class MainActivity : AppCompatActivity() {
                 if (txt.isNotEmpty()) {
                     val arr = JSONArray(prefs.getString("syllabus", "[]"))
                     arr.put(JSONObject().apply {
-                        put("sub", currentSubject)
-                        put("title", txt)
-                        put("note", "Tap to add Instructions, Source & Link")
+                        put("sub", currentSubject); put("title", txt); put("note", "Tap to add Instructions, Source & Link")
                     })
                     prefs.edit().putString("syllabus", arr.toString()).apply()
                     renderSyllabusView()
@@ -817,30 +920,189 @@ class MainActivity : AppCompatActivity() {
                 renderSyllabusView()
             }
             .setNeutralButton("Delete") { _, _ ->
-                arr.remove(idx)
-                prefs.edit().putString("syllabus", arr.toString()).apply()
+                arr.remove(idx); prefs.edit().putString("syllabus", arr.toString()).apply()
                 renderSyllabusView()
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    // ==================== BACKUP & STORAGE HELPERS ====================
-    private fun showBackupDialog() {
-        val data = JSONObject().apply {
-            put("tasks", JSONArray(prefs.getString("tasks", "[]")))
-            put("syllabus", JSONArray(prefs.getString("syllabus", "[]")))
-            put("exams", JSONArray(prefs.getString("exams", "[]")))
-        }.toString()
-        AlertDialog.Builder(this)
-            .setTitle("Backup JSON")
-            .setMessage("Copy your Nutan 2 data to clipboard?")
-            .setPositiveButton("Copy Backup") { _, _ ->
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("Nutan2Backup", data))
-                Toast.makeText(this, "Backup copied!", Toast.LENGTH_SHORT).show()
+    
+    // ==================== NOTION-STYLE PLANNER NOTES ====================
+    private fun renderPlannerNotesView(root: LinearLayout) {
+        val fRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, 8) }
+        listOf("ALL", "Weekly", "Monthly", "Daily").forEach { f ->
+            fRow.addView(Button(this).apply {
+                text = f; textSize = 10f; setAllCaps(false); setTextColor(Color.WHITE)
+                setBackgroundColor(if (plannerFolderFilter == f) Color.parseColor("#00B894") else Color.parseColor("#23273E"))
+                setOnClickListener { plannerFolderFilter = f; renderSyllabusView() }
+            }, LinearLayout.LayoutParams(0, 76, 1f).apply { setMargins(2, 0, 2, 0) })
+        }
+        root.addView(fRow)
+
+        root.addView(Button(this).apply {
+            text = "+ New Date-Header Note"; textSize = 12f; setAllCaps(false)
+            setBackgroundColor(Color.parseColor("#6C5CE7")); setTextColor(Color.WHITE)
+            setOnClickListener { showAddPlannerNoteDialog() }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 88).apply { setMargins(0, 0, 0, 8) })
+
+        val arr = JSONArray(prefs.getString("planner_notes", "[]"))
+        val scroll = ScrollView(this)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val folder = o.optString("folder", "Daily")
+            val header = o.optString("header", "")
+            val body = o.optString("body", "")
+            if (plannerFolderFilter != "ALL" && folder != plannerFolderFilter) continue
+            if (searchQuery.isNotEmpty() && !header.lowercase().contains(searchQuery) && !body.lowercase().contains(searchQuery)) continue
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Color.parseColor("#171A2B"))
+                setPadding(22, 18, 22, 18)
+                setOnClickListener { showEditPlannerNoteDialog(arr, i) }
             }
-            .setNegativeButton("Close", null)
+            card.addView(TextView(this).apply {
+                text = "[$folder]  $header"
+                setTextColor(Color.parseColor("#A29BFE")); textSize = 13f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            card.addView(TextView(this).apply {
+                text = body.ifEmpty { "Tap to write schedule / tasks..." }
+                setTextColor(Color.WHITE); textSize = 12f
+                setPadding(0, 6, 0, 0)
+            })
+            list.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 8, 0, 0) })
+        }
+        scroll.addView(list)
+        root.addView(scroll)
+    }
+
+    private fun showAddPlannerNoteDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 0) }
+        val fSpin = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("Daily", "Weekly", "Monthly"))
+        }
+        val hIn = EditText(this).apply { setText(studyDayKey()); hint = "Date header (e.g. 26/12/2026 or Week 4)" }
+        val bIn = EditText(this).apply { hint = "Schedule / tasks line by line..."; minLines = 4; gravity = Gravity.TOP }
+        box.addView(fSpin); box.addView(hIn); box.addView(bIn)
+
+        AlertDialog.Builder(this)
+            .setTitle("New Planner Note")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val arr = JSONArray(prefs.getString("planner_notes", "[]"))
+                arr.put(JSONObject().apply {
+                    put("folder", fSpin.selectedItem.toString())
+                    put("header", hIn.text.toString().trim().ifEmpty { studyDayKey() })
+                    put("body", bIn.text.toString().trim())
+                })
+                prefs.edit().putString("planner_notes", arr.toString()).apply()
+                renderSyllabusView()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showEditPlannerNoteDialog(arr: JSONArray, idx: Int) {
+        val o = arr.getJSONObject(idx)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 0) }
+        val hIn = EditText(this).apply { setText(o.optString("header", "")) }
+        val bIn = EditText(this).apply { setText(o.optString("body", "")); minLines = 5; gravity = Gravity.TOP }
+        box.addView(hIn); box.addView(bIn)
+        AlertDialog.Builder(this)
+            .setTitle("Edit Planner Note [${o.optString("folder", "Daily")}]")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                o.put("header", hIn.text.toString().trim())
+                o.put("body", bIn.text.toString().trim())
+                prefs.edit().putString("planner_notes", arr.toString()).apply()
+                renderSyllabusView()
+            }
+            .setNeutralButton("Delete") { _, _ ->
+                arr.remove(idx); prefs.edit().putString("planner_notes", arr.toString()).apply()
+                renderSyllabusView()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ==================== #10 & #11: BACKUP, RESTORE & SETTINGS ====================
+    private fun showUtilityMenu() {
+        val options = arrayOf(
+            "Backup Now (Override Weekly File)",
+            "Copy Backup JSON to Clipboard",
+            "Import / Restore JSON Backup",
+            "Settings (Daily Target & 5AM Reset)"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Nutan 2 Tools")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        val f = WeeklyBackupReceiver.performOverrideBackup(this)
+                        Toast.makeText(this, "Saved: ${f.name}", Toast.LENGTH_LONG).show()
+                    }
+                    1 -> {
+                        val f = WeeklyBackupReceiver.performOverrideBackup(this)
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Nutan2Backup", f.readText()))
+                        Toast.makeText(this, "Backup JSON copied!", Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> showImportDialog()
+                    3 -> showSettingsDialog()
+                }
+            }
+            .show()
+    }
+
+    private fun showImportDialog() {
+        val input = EditText(this).apply { hint = "Paste backup JSON here..." }
+        AlertDialog.Builder(this)
+            .setTitle("Restore JSON Backup")
+            .setView(input)
+            .setPositiveButton("Restore") { _, _ ->
+                try {
+                    val obj = JSONObject(input.text.toString().trim())
+                    val ed = prefs.edit()
+                    if (obj.has("tasks")) ed.putString("tasks", obj.getJSONArray("tasks").toString())
+                    if (obj.has("syllabus")) ed.putString("syllabus", obj.getJSONArray("syllabus").toString())
+                    if (obj.has("exams")) ed.putString("exams", obj.getJSONArray("exams").toString())
+                    if (obj.has("habits")) ed.putString("habits", obj.getJSONArray("habits").toString())
+                    if (obj.has("ts_timers")) ed.putString("ts_timers", obj.getJSONArray("ts_timers").toString())
+                    if (obj.has("planner_notes")) ed.putString("planner_notes", obj.getJSONArray("planner_notes").toString())
+                    ed.apply()
+                    renderTab()
+                    Toast.makeText(this, "Restore successful!", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Invalid JSON!", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showSettingsDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 0) }
+        val targetIn = EditText(this).apply { setText(prefs.getInt("daily_target_hrs", 8).toString()) }
+        val resetIn = EditText(this).apply { setText(prefs.getInt("reset_hour", 5).toString()) }
+        box.addView(TextView(this).apply { text = "Daily Target (hours/day):" })
+        box.addView(targetIn)
+        box.addView(TextView(this).apply { text = "Day Start Reset Hour (e.g. 5 = 5AM):"; setPadding(0, 14, 0, 0) })
+        box.addView(resetIn)
+        AlertDialog.Builder(this)
+            .setTitle("Settings")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                prefs.edit()
+                    .putInt("daily_target_hrs", (targetIn.text.toString().toIntOrNull() ?: 8).coerceIn(1, 18))
+                    .putInt("reset_hour", (resetIn.text.toString().toIntOrNull() ?: 5).coerceIn(0, 12))
+                    .apply()
+                renderTab()
+                Toast.makeText(this, "Settings saved!", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -869,8 +1131,7 @@ class MainActivity : AppCompatActivity() {
     private fun ensureDefaultExam() {
         if (!prefs.contains("exams")) {
             val arr = JSONArray().put(JSONObject().apply {
-                put("title", "CGL")
-                put("date", "21/01/2027")
+                put("title", "CGL"); put("date", "21/01/2027")
             })
             prefs.edit().putString("exams", arr.toString()).apply()
         }
