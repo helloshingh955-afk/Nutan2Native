@@ -90,6 +90,7 @@ class MainActivity : AppCompatActivity() {
                 java.io.File(getExternalFilesDir(null), "crash_log.txt").writeText(e.stackTraceToString())
             } catch (_: Exception) {}
         }
+        // onCreateCrashGuard
         setContentView(R.layout.activity_main)
 
         check5AMAutoReset()
@@ -230,10 +231,10 @@ class MainActivity : AppCompatActivity() {
         }
         try {
             if (start) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
-                else startService(intent)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) runCatching { startForegroundService(intent) }.onFailure { Toast.makeText(this, "Service guarded", Toast.LENGTH_SHORT).show() }
+                else runCatching { startService(intent) }.onFailure { Toast.makeText(this, "Service guarded", Toast.LENGTH_SHORT).show() }
             } else {
-                startService(intent)
+                runCatching { startService(intent) }.onFailure { Toast.makeText(this, "Service guarded", Toast.LENGTH_SHORT).show() }
             }
         } catch (_: Exception) {}
     }

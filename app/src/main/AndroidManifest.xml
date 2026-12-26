@@ -31,7 +31,7 @@
             android:name=".TimerForegroundService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="dataSync" android:stopWithTask="true" />
 
         <!-- #7 Task Alarm Receiver -->
         <receiver

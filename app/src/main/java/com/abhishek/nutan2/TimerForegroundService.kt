@@ -40,7 +40,7 @@ class TimerForegroundService : Service() {
                 subjectCode = intent.getStringExtra("sub") ?: "M"
                 isRunning = true
                 val secs = prefs.getLong("sec_$subjectCode", 0L)
-                startForeground(notifId, buildNotification("[$subjectCode] Study Timer Running", NativeEngine.formatTime(secs)))
+                try { startForeground(notifId, buildNotification("[$subjectCode] Study Timer Running", NativeEngine.formatTime(secs))) } catch (_: SecurityException) { stopSelf() }
                 handler.removeCallbacks(ticker)
                 handler.postDelayed(ticker, 1000)
             }
