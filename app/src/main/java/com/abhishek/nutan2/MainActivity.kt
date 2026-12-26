@@ -1456,8 +1456,7 @@ class MainActivity : AppCompatActivity() {
         dates.forEach { (dKey, dName, dShort) ->
             val isToday = dKey == todayKey
             headerRow.addView(TextView(this).apply {
-                text = "$dName
-$dShort"
+                text = "$dName\n$dShort"
                 textSize = 11f; gravity = Gravity.CENTER
                 setTextColor(if (isToday) Color.WHITE else Color.parseColor("#E2E8F0"))
                 setTypeface(null, android.graphics.Typeface.BOLD)
