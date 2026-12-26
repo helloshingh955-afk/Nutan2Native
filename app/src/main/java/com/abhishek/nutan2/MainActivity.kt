@@ -52,7 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var boardOffsetDays = -5
     private var selectedCalDate = ""
     private var plannerFolderFilter = "ALL"
-    private var plannerOffsetDays = -7
+    private var plannerOffsetDays = 0
     private var searchQuery = ""
     private var activeTaskId: Long = -1L
 
@@ -1420,7 +1420,7 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, 3, 0) })
 
         navRow.addView(makePill("Today", "#6C5CE7") {
-            plannerOffsetDays = -4; renderSyllabusView()
+            plannerOffsetDays = 0; renderSyllabusView()
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply { setMargins(2, 0, 2, 0) })
 
         navRow.addView(makePill("14d ▶", "#1E2238") {
@@ -1634,6 +1634,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         hScroll.addView(rightTable)
+        hScroll.post { hScroll.scrollTo(0, 0) }
         splitRow.addView(leftCol)
         splitRow.addView(hScroll, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         vScroll.addView(splitRow)
