@@ -407,7 +407,7 @@ class MainActivity : AppCompatActivity() {
 
         val scroll = ScrollView(this)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val arr = JSONArray(prefs.getString("tasks", "[]"))
+        val arr = runCatching { JSONArray(prefs.getString("tasks", "[]") ?: "[]") }.getOrDefault(JSONArray())
         val today = studyDayKey()
 
         for (i in 0 until arr.length()) {
@@ -552,7 +552,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun incrementTaskTime(tid: Long) {
-        val arr = JSONArray(prefs.getString("tasks", "[]"))
+        val arr = runCatching { JSONArray(prefs.getString("tasks", "[]") ?: "[]") }.getOrDefault(JSONArray())
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             if (o.getLong("ts") == tid) {
@@ -746,7 +746,7 @@ class MainActivity : AppCompatActivity() {
                         if (wasDone) syncTaskTimeToCalendar(existing, true)
                         prefs.edit().putString("tasks", editArr!!.toString()).apply()
                     } else {
-                        val arr = JSONArray(prefs.getString("tasks", "[]"))
+                        val arr = runCatching { JSONArray(prefs.getString("tasks", "[]") ?: "[]") }.getOrDefault(JSONArray())
                         arr.put(JSONObject().apply {
                             put("sub", modalSub)
                             put("title", txt)
@@ -1109,7 +1109,7 @@ class MainActivity : AppCompatActivity() {
         val hScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = true }
         val columnsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(4, 4, 4, 16) }
 
-        val arr = JSONArray(prefs.getString("tasks", "[]"))
+        val arr = runCatching { JSONArray(prefs.getString("tasks", "[]") ?: "[]") }.getOrDefault(JSONArray())
         val todayStr = studyDayKey()
         val todayDate = try { dateFmt.parse(todayStr) } catch (_: Exception) { Date() }
         val headerFmt = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
@@ -1198,7 +1198,7 @@ class MainActivity : AppCompatActivity() {
                         .setPositiveButton("Add") { _, _ ->
                             val txt = input.text.toString().trim()
                             if (txt.isNotEmpty()) {
-                                val latest = JSONArray(prefs.getString("tasks", "[]"))
+                                val latest = runCatching { JSONArray(prefs.getString("tasks", "[]") ?: "[]") }.getOrDefault(JSONArray())
                                 latest.put(JSONObject().apply {
                                     put("sub", currentSubject)
                                     put("title", txt)
@@ -1435,8 +1435,8 @@ class MainActivity : AppCompatActivity() {
         root.addView(navRow)
 
         val rows = getPlannerRows()
-        val gridObj = JSONObject(prefs.getString("planner_grid", "{}"))
-        val statusObj = JSONObject(prefs.getString("planner_status", "{}"))
+        val gridObj = runCatching { JSONObject(prefs.getString("planner_grid", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val statusObj = runCatching { JSONObject(prefs.getString("planner_status", "{}") ?: "{}") }.getOrDefault(JSONObject())
         val todayKey = studyDayKey()
         val todayDate = try { dateFmt.parse(todayKey) } catch (_: Exception) { Date() }
         val dayFmt = SimpleDateFormat("EEE", Locale.getDefault())
@@ -1461,8 +1461,11 @@ class MainActivity : AppCompatActivity() {
         var activeTv: TextView? = null
         var activeOnCommit: ((String) -> Unit)? = null
 
+        var committing = false
         fun commitActive() {
+            if (committing) return
             val ed = activeEditor ?: return
+            committing = true
             val box = activeBox ?: return
             val tv = activeTv ?: return
             val cb = activeOnCommit
@@ -1470,6 +1473,7 @@ class MainActivity : AppCompatActivity() {
             box.removeView(ed)
             tv.visibility = android.view.View.VISIBLE
             activeEditor = null; activeBox = null; activeTv = null; activeOnCommit = null
+            committing = false
             cb?.invoke(txt)
         }
 
@@ -1725,7 +1729,7 @@ class MainActivity : AppCompatActivity() {
     private fun getScheduledRevisionsForDate(targetKey: String): List<String> {
         val out = mutableListOf<String>()
         val stages = JSONArray(prefs.getString("rev_stages", "[0,1,7,30]"))
-        val tasks = JSONArray(prefs.getString("tasks", "[]"))
+        val tasks = runCatching { JSONArray(prefs.getString("tasks", "[]") ?: "[]") }.getOrDefault(JSONArray())
         val c = Calendar.getInstance()
         for (i in 0 until tasks.length()) {
             val o = tasks.getJSONObject(i)
