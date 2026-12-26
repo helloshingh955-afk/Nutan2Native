@@ -2,6 +2,10 @@ package com.abhishek.nutan2
 
 import android.app.AlarmManager
 import android.app.AlertDialog
+import android.app.Dialog
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.view.Window
 import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -46,6 +50,7 @@ class MainActivity : AppCompatActivity() {
     private var showPlannerNotes = false
     private var showDateBoard = false
     private var boardOffsetDays = -5
+    private var selectedCalDate = ""
     private var plannerFolderFilter = "ALL"
     private var searchQuery = ""
     private var activeTaskId: Long = -1L
@@ -108,6 +113,8 @@ class MainActivity : AppCompatActivity() {
 
         // Top X pill opens Backup / Restore / Settings menu
         extraPill.setOnClickListener { showUtilityMenu() }
+        findViewById<TextView>(R.id.btnHeaderSettings)?.setOnClickListener { showSettingsDialog() }
+        findViewById<TextView>(R.id.btnHeaderBackup)?.setOnClickListener { showUtilityMenu() }
 
         setupSubjectRow()
         setupTabs()
@@ -132,6 +139,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ==================== #9: 5AM Study-Day Auto-Reset ====================
+
+    private fun roundedBg(fillHex: String, strokeHex: String? = null, radiusDp: Float = 12f, strokePx: Int = 3): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusDp * resources.displayMetrics.density
+            setColor(Color.parseColor(fillHex))
+            if (strokeHex != null) setStroke(strokePx, Color.parseColor(strokeHex))
+        }
+    }
+
     private fun studyDayKey(): String {
         val resetHour = prefs.getInt("reset_hour", 5)
         val cal = Calendar.getInstance()
@@ -230,7 +247,7 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
                 setPadding(0, 14, 0, 14)
-                setBackgroundResource(if (code == currentSubject) R.drawable.bg_pill_purple else R.drawable.bg_pill_dark)
+                background = if (code == currentSubject) roundedBg(subColors[code] ?: "#6C5CE7", "#FFFFFF", 10f, 3) else roundedBg("#1B2036", "#2A3150", 10f, 2)
                 setOnClickListener {
                     currentSubject = code
                     badge.text = code
@@ -292,7 +309,7 @@ class MainActivity : AppCompatActivity() {
                 text = dayNum
                 textSize = 12f
                 setTextColor(Color.WHITE)
-                setBackgroundColor(if (dStr == selectedDate) Color.parseColor("#6C5CE7") else Color.parseColor("#171A2B"))
+                background = if (dStr == selectedDate) roundedBg("#6C5CE7", "#A29BFE", 12f, 2) else roundedBg("#15192B", "#232945", 12f, 2)
                 setOnClickListener {
                     selectedDate = dStr
                     taskFilter = "TODAY"
@@ -316,7 +333,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 11f
                 setAllCaps(false)
                 setTextColor(Color.WHITE)
-                setBackgroundColor(if (taskFilter == k) Color.parseColor("#6C5CE7") else Color.parseColor("#23273E"))
+                background = if (taskFilter == k) roundedBg("#6C5CE7", null, 18f, 0) else roundedBg("#1B2036", "#2A3150", 18f, 2)
                 setOnClickListener { taskFilter = k; renderTasksView() }
             }
             fb.setPadding(0, 0, 0, 0); fb.minHeight = 0; fb.minimumHeight = 0; fRow.addView(fb, LinearLayout.LayoutParams(0, 96, 1f).apply { setMargins(4, 0, 4, 0) })
@@ -325,7 +342,7 @@ class MainActivity : AppCompatActivity() {
             text = "+ Add"
             textSize = 11f
             setAllCaps(false)
-            setBackgroundColor(Color.parseColor("#00B894"))
+            setBackgroundResource(R.drawable.bg_btn_gradient)
             setTextColor(Color.WHITE)
             setOnClickListener { showAddTaskDialog() }
         }
@@ -359,7 +376,7 @@ class MainActivity : AppCompatActivity() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(Color.parseColor("#171A2B"))
+                background = roundedBg("#15192B", "#262D4A", 14f, 2)
                 setPadding(12, 14, 12, 14)
             }
 
@@ -393,7 +410,7 @@ class MainActivity : AppCompatActivity() {
                 text = sub
                 setTextColor(Color.WHITE)
                 textSize = 11f
-                setBackgroundColor(Color.parseColor(subColors[sub] ?: "#6C5CE7"))
+                background = roundedBg(subColors[sub] ?: "#6C5CE7", null, 8f, 0)
                 setPadding(14, 6, 14, 6)
             }
             card.addView(badge, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(6, 0, 12, 0) })
@@ -490,57 +507,199 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAddTaskDialog() {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 0) }
-        val input = EditText(this).apply { hint = "Task title..." }
-        val alarmIn = EditText(this).apply { hint = "Reminder in mins (optional, e.g. 30)" }
-        val recurSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("None", "Daily", "Weekly"))
-        }
-        box.addView(input)
-        box.addView(alarmIn)
-        box.addView(TextView(this).apply { text = "Repeat:"; setPadding(0, 14, 0, 4) })
-        box.addView(recurSpinner)
-
-        AlertDialog.Builder(this)
-            .setTitle("Add Task [$currentSubject] (FIFO: Bottom)")
-            .setView(box)
-            .setPositiveButton("Add") { _, _ ->
-                val txt = input.text.toString().trim()
-                if (txt.isNotEmpty()) {
-                    val arr = JSONArray(prefs.getString("tasks", "[]"))
-                    val obj = JSONObject().apply {
-                        put("sub", currentSubject)
-                        put("title", txt)
-                        put("ts", System.currentTimeMillis())
-                        put("date", selectedDate)
-                        put("done", false)
-                        put("secs", 0L)
-                        put("recur", recurSpinner.selectedItem.toString())
-                    }
-                    arr.put(obj) // FIFO: always bottom
-                    prefs.edit().putString("tasks", arr.toString()).apply()
-                    val mins = alarmIn.text.toString().trim().toIntOrNull() ?: 0
-                    if (mins > 0) scheduleTaskAlarm(txt, currentSubject, mins)
-                    renderTasksView()
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        showModernTaskModal(null, -1)
     }
 
     private fun showEditTaskDialog(arr: JSONArray, idx: Int) {
-        val obj = arr.getJSONObject(idx)
-        val input = EditText(this).apply { setText(obj.getString("title")) }
-        AlertDialog.Builder(this)
-            .setTitle("Edit Task")
-            .setView(input)
-            .setPositiveButton("Save") { _, _ ->
-                obj.put("title", input.text.toString().trim())
-                prefs.edit().putString("tasks", arr.toString()).apply()
-                renderTasksView()
+        showModernTaskModal(arr, idx)
+    }
+
+    private fun showModernTaskModal(editArr: JSONArray?, editIdx: Int) {
+        val isEdit = editArr != null && editIdx >= 0
+        val existing = if (isEdit) editArr!!.getJSONObject(editIdx) else null
+        var modalSub = existing?.optString("sub", currentSubject) ?: currentSubject
+        var modalRecur = existing?.optString("recur", "None") ?: "None"
+        var modalRev = existing?.optBoolean("rev", false) ?: false
+
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_modal)
+            setPadding(44, 40, 44, 44)
+        }
+
+        // Header Row: Title + Close (X)
+        val hdr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        hdr.addView(TextView(this).apply {
+            text = if (isEdit) "EDIT STUDY TASK" else "ADD STUDY TASK"
+            setTextColor(Color.parseColor("#D6DCFA")); textSize = 13f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        hdr.addView(TextView(this).apply {
+            text = "✕"; setTextColor(Color.parseColor("#A0A8C8")); textSize = 14f; gravity = Gravity.CENTER
+            background = roundedBg("#1E243B", "#2E3656", 10f, 2)
+            setOnClickListener { dialog.dismiss() }
+        }, LinearLayout.LayoutParams(82, 82))
+        card.addView(hdr)
+
+        // Glowing Title Input
+        val titleIn = EditText(this).apply {
+            hint = "Task title (e.g. Math video 1.5hr)..."
+            setText(existing?.optString("title", "") ?: "")
+            setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#6B7394"))
+            textSize = 14f; setBackgroundResource(R.drawable.bg_input_glow)
+            setPadding(32, 28, 32, 28)
+        }
+        card.addView(titleIn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 28, 0, 24) })
+
+        // Colorful Subject Selector Row (M E R G K C O)
+        val subRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val modalSubs = listOf("M", "E", "R", "G", "K", "C", "O")
+        val subViews = mutableListOf<TextView>()
+        fun refreshSubBtns() {
+            modalSubs.forEachIndexed { idx, code ->
+                val active = code == modalSub
+                subViews[idx].background = if (active) roundedBg(subColors[code] ?: "#3B82F6", "#FFFFFF", 10f, 4)
+                else roundedBg("#1B2036", "#2A3150", 10f, 2)
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+        modalSubs.forEach { code ->
+            val tv = TextView(this).apply {
+                text = code; textSize = 13f; gravity = Gravity.CENTER
+                setTextColor(Color.WHITE); setTypeface(null, android.graphics.Typeface.BOLD)
+                setOnClickListener { modalSub = code; refreshSubBtns() }
+            }
+            subViews.add(tv)
+            subRow.addView(tv, LinearLayout.LayoutParams(0, 102, 1f).apply { setMargins(6, 0, 6, 0) })
+        }
+        refreshSubBtns()
+        card.addView(subRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, 24) })
+
+        // Row: Reminder Mins + Date
+        val midRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val alarmIn = EditText(this).apply {
+            hint = "Mins (opt)"; setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#6B7394"))
+            textSize = 13f; setBackgroundResource(R.drawable.bg_input_dark); setPadding(26, 24, 26, 24)
+        }
+        val dateIn = EditText(this).apply {
+            setText(existing?.optString("date", selectedDate) ?: selectedDate)
+            setTextColor(Color.WHITE); textSize = 13f; setBackgroundResource(R.drawable.bg_input_dark); setPadding(26, 24, 26, 24)
+        }
+        midRow.addView(alarmIn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply { setMargins(0, 0, 12, 0) })
+        midRow.addView(dateIn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f))
+        card.addView(midRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, 20) })
+
+        // Logged Time on Task (Mins) manual edit row
+        val loggedRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_input_dark); setPadding(26, 16, 20, 16)
+        }
+        loggedRow.addView(TextView(this).apply {
+            text = "Logged Time on Task (Mins):"
+            setTextColor(Color.parseColor("#A0A8C8")); textSize = 12f
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val loggedMinsIn = EditText(this).apply {
+            val curMins = (existing?.optLong("secs", 0L) ?: 0L) / 60L
+            setText(curMins.toString())
+            setTextColor(Color.parseColor("#00B894")); textSize = 13f; gravity = Gravity.END
+            background = roundedBg("#0B0E18", "#252C48", 10f, 2)
+            setPadding(24, 12, 24, 12)
+        }
+        loggedRow.addView(loggedMinsIn, LinearLayout.LayoutParams(160, LinearLayout.LayoutParams.WRAP_CONTENT))
+        card.addView(loggedRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, 18) })
+
+        // Row: Revision ON/OFF + Free Time Indicator
+        val revFreeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val revToggle = TextView(this).apply {
+            text = if (modalRev) "M  Revision   ON" else "M  Revision   OFF"
+            setTextColor(if (modalRev) Color.parseColor("#00B894") else Color.parseColor("#A0A8C8"))
+            textSize = 12f; gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_input_dark); setPadding(24, 22, 24, 22)
+            setOnClickListener {
+                modalRev = !modalRev
+                text = if (modalRev) "M  Revision   ON" else "M  Revision   OFF"
+                setTextColor(if (modalRev) Color.parseColor("#00B894") else Color.parseColor("#A0A8C8"))
+            }
+        }
+        val targetHrs = prefs.getInt("daily_target_hrs", 8)
+        val studiedMins = getDailyTotalSeconds(studyDayKey()) / 60L
+        val freeMins = maxOf(0L, targetHrs * 60L - studiedMins)
+        val freeBox = TextView(this).apply {
+            text = "Today (${freeMins / 60}h ${freeMins % 60}m free)"
+            setTextColor(Color.parseColor("#D6DCFA")); textSize = 11f; gravity = Gravity.CENTER
+            setBackgroundResource(R.drawable.bg_input_dark); setPadding(18, 22, 18, 22)
+        }
+        revFreeRow.addView(revToggle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, 10, 0) })
+        revFreeRow.addView(freeBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(revFreeRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, 18) })
+
+        // Repeat Toggle Pill
+        val recurPill = TextView(this).apply {
+            text = "↻ Repeat: $modalRecur  (Tap to change)"
+            setTextColor(Color.parseColor("#A29BFE")); textSize = 12f
+            setBackgroundResource(R.drawable.bg_input_dark); setPadding(28, 22, 28, 22)
+            setOnClickListener {
+                modalRecur = when (modalRecur) {
+                    "None" -> "Daily"
+                    "Daily" -> "Weekly"
+                    else -> "None"
+                }
+                text = "↻ Repeat: $modalRecur  (Tap to change)"
+            }
+        }
+        card.addView(recurPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, 28) })
+
+        // Gradient Submit Button
+        val saveBtn = TextView(this).apply {
+            text = if (isEdit) "Update Task" else "Add Task"
+            textSize = 15f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setBackgroundResource(R.drawable.bg_btn_gradient)
+            setPadding(0, 30, 0, 30)
+            setOnClickListener {
+                val txt = titleIn.text.toString().trim()
+                if (txt.isNotEmpty()) {
+                    val dVal = dateIn.text.toString().trim().ifEmpty { selectedDate }
+                    if (isEdit) {
+                        existing!!.put("title", txt)
+                        existing.put("sub", modalSub)
+                        existing.put("date", dVal)
+                        existing.put("recur", modalRecur)
+                        existing.put("rev", modalRev)
+                        val mVal = loggedMinsIn.text.toString().trim().toLongOrNull() ?: 0L
+                        existing.put("secs", maxOf(0L, mVal * 60L))
+                        prefs.edit().putString("tasks", editArr!!.toString()).apply()
+                    } else {
+                        val arr = JSONArray(prefs.getString("tasks", "[]"))
+                        arr.put(JSONObject().apply {
+                            put("sub", modalSub)
+                            put("title", txt)
+                            put("ts", System.currentTimeMillis())
+                            put("date", dVal)
+                            put("done", false)
+                            put("secs", maxOf(0L, (loggedMinsIn.text.toString().trim().toLongOrNull() ?: 0L) * 60L))
+                            put("recur", modalRecur)
+                            put("rev", modalRev)
+                        })
+                        prefs.edit().putString("tasks", arr.toString()).apply()
+                    }
+                    val mins = alarmIn.text.toString().trim().toIntOrNull() ?: 0
+                    if (mins > 0) scheduleTaskAlarm(txt, modalSub, mins)
+                    dialog.dismiss()
+                    renderTasksView()
+                }
+            }
+        }
+        card.addView(saveBtn)
+
+        dialog.setContentView(card)
+        val width = (resources.displayMetrics.widthPixels * 0.92).toInt()
+        dialog.window?.setLayout(width, LinearLayout.LayoutParams.WRAP_CONTENT)
+        dialog.show()
     }
 
     // ==================== 2. T/S TAB (Standalone Multi-Timers + #8 Habit Tracker) ====================
@@ -572,12 +731,21 @@ class MainActivity : AppCompatActivity() {
         row.addView(createBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 96))
         root.addView(row)
 
+        root.addView(Button(this).apply {
+            text = "24h Purge All"; textSize = 11f; setAllCaps(false)
+            setBackgroundColor(Color.parseColor("#23273E")); setTextColor(Color.parseColor("#FF7675"))
+            setOnClickListener {
+                prefs.edit().putString("ts_timers", "[]").apply()
+                renderTSView()
+            }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 76).apply { setMargins(0, 6, 0, 6) })
+
         val arr = JSONArray(prefs.getString("ts_timers", "[]"))
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(Color.parseColor("#171A2B")); setPadding(20, 16, 20, 16)
+                background = roundedBg("#15192B", "#262D4A", 14f, 2); setPadding(20, 16, 20, 16)
             }
             card.addView(TextView(this).apply {
                 text = "${o.getString("label")}\n${NativeEngine.formatTime(o.getLong("secs"))}"
@@ -626,7 +794,7 @@ class MainActivity : AppCompatActivity() {
             val doneToday = lastDone == today
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(Color.parseColor("#171A2B")); setPadding(20, 14, 20, 14)
+                background = roundedBg("#15192B", "#262D4A", 14f, 2); setPadding(20, 14, 20, 14)
             }
             card.addView(TextView(this).apply {
                 text = "${h.getString("name")}  •  🔥 $streak days"
@@ -728,11 +896,15 @@ class MainActivity : AppCompatActivity() {
             val bg = when (lvl) {
                 4 -> "#F1C40F"; 3 -> "#00B894"; 2 -> "#00897B"; 1 -> "#1E4D45"; else -> "#171A2B"
             }
+            val hasRev = getScheduledRevisionsForDate(key).isNotEmpty()
+            val dot = if (hasRev) " •" else ""
             val cell = TextView(this).apply {
-                text = if (secs > 0) "$d\n${String.format("%.1fh", secs / 3600.0)}" else "$d\n-"
+                text = if (secs > 0) "$d$dot\n${String.format("%.1fh", secs / 3600.0)}" else "$d$dot\n-"
                 textSize = 10f; gravity = Gravity.CENTER
-                setTextColor(if (lvl == 4) Color.BLACK else Color.WHITE)
-                setBackgroundColor(Color.parseColor(bg)); setPadding(4, 10, 4, 10)
+                setTextColor(if (lvl == 4) Color.BLACK else if (hasRev) Color.parseColor("#C4B5FD") else Color.WHITE)
+                background = roundedBg(bg, if (key == selectedCalDate) "#A29BFE" else null, 8f, 3)
+                setPadding(4, 10, 4, 10)
+                setOnClickListener { selectedCalDate = key; renderCalendarView() }
             }
             grid.addView(cell, GridLayout.LayoutParams().apply {
                 width = 0; columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f); setMargins(3, 3, 3, 3)
@@ -740,20 +912,92 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(grid)
 
+        // Selected Date Scheduled Revisions Box
+        val activeCalDay = selectedCalDate.ifEmpty { studyDayKey() }
+        val revList = getScheduledRevisionsForDate(activeCalDay)
+        val dayStudiedM = getDailyTotalSeconds(activeCalDay) / 60L
+        val revBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundResource(R.drawable.bg_card); setPadding(20, 16, 20, 16)
+        }
+        revBox.addView(TextView(this).apply {
+            text = "Date: $activeCalDay   •   ${dayStudiedM}m studied"
+            setTextColor(Color.parseColor("#00B894")); textSize = 12f
+        })
+        revBox.addView(TextView(this).apply {
+            text = if (revList.isEmpty()) "No spaced revisions scheduled on this date."
+            else "Scheduled Revisions:\n• " + revList.joinToString("\n• ")
+            setTextColor(Color.parseColor("#D6DCFA")); textSize = 11f; setPadding(0, 6, 0, 0)
+        })
+        root.addView(revBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 12, 0, 4) })
+
+        // Interactive Spaced Revision Model (Tap tag to remove, + Stage to add)
         root.addView(TextView(this).apply {
-            text = "\nSpaced Revision Model"
-            setTextColor(Color.WHITE); textSize = 15f; setPadding(8, 12, 8, 8)
+            text = "\nSpaced Revision Model (Tap tag to remove)"
+            setTextColor(Color.WHITE); textSize = 14f; setPadding(8, 12, 8, 8)
         })
         val revArr = JSONArray(prefs.getString("rev_stages", "[0,1,7,30]"))
+        val revScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val revRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (i in 0 until revArr.length()) {
             revRow.addView(TextView(this).apply {
-                text = "#${i + 1} Day +${revArr.getInt(i)}"
+                text = "#${i + 1} Day +${revArr.getInt(i)} ✕"
                 setTextColor(Color.WHITE); textSize = 11f
-                setBackgroundColor(Color.parseColor("#23273E")); setPadding(18, 12, 18, 12)
+                setBackgroundResource(R.drawable.bg_pill_dark); setPadding(18, 12, 18, 12)
+                setOnClickListener {
+                    revArr.remove(i)
+                    prefs.edit().putString("rev_stages", revArr.toString()).apply()
+                    renderCalendarView()
+                }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(6, 0, 6, 0) })
         }
-        root.addView(revRow)
+        revRow.addView(TextView(this).apply {
+            text = "+ Stage"
+            setTextColor(Color.WHITE); textSize = 11f
+            setBackgroundResource(R.drawable.bg_pill_purple); setPadding(20, 12, 20, 12)
+            setOnClickListener {
+                val input = EditText(this@MainActivity).apply { hint = "Day offset (e.g. 14)" }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Add Revision Stage")
+                    .setView(input)
+                    .setPositiveButton("Add") { _, _ ->
+                        val v = input.text.toString().trim().toIntOrNull()
+                        if (v != null && v >= 0) {
+                            revArr.put(v)
+                            prefs.edit().putString("rev_stages", revArr.toString()).apply()
+                            renderCalendarView()
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(6, 0, 6, 0) })
+        revScroll.addView(revRow)
+        root.addView(revScroll)
+
+        // Weekly & Monthly Study Comparison Card
+        val weekSecs = sumDaysRange(0, 6)
+        val lastWeekSecs = sumDaysRange(7, 13)
+        val monthSecs = sumDaysRange(0, 29)
+        val diffWeekHrs = (weekSecs - lastWeekSecs) / 3600.0
+        val cmpRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 16, 0, 6) }
+        val wCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundResource(R.drawable.bg_card); setPadding(20, 16, 20, 16)
+        }
+        wCard.addView(TextView(this).apply { text = "This Week"; setTextColor(Color.parseColor("#8A92B2")); textSize = 11f })
+        wCard.addView(TextView(this).apply { text = String.format("%.1f hrs", weekSecs / 3600.0); setTextColor(Color.WHITE); textSize = 16f })
+        wCard.addView(TextView(this).apply {
+            text = String.format("%+.1fh vs last", diffWeekHrs)
+            setTextColor(Color.parseColor(if (diffWeekHrs >= 0) "#00B894" else "#FF7675")); textSize = 10f
+        })
+        val mCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundResource(R.drawable.bg_card); setPadding(20, 16, 20, 16)
+        }
+        mCard.addView(TextView(this).apply { text = "This Month"; setTextColor(Color.parseColor("#8A92B2")); textSize = 11f })
+        mCard.addView(TextView(this).apply { text = String.format("%.1f hrs", monthSecs / 3600.0); setTextColor(Color.WHITE); textSize = 16f })
+        mCard.addView(TextView(this).apply { text = "Last 30 days"; setTextColor(Color.parseColor("#00B894")); textSize = 10f })
+        cmpRow.addView(wCard, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(4, 0, 4, 0) })
+        cmpRow.addView(mCard, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(4, 0, 4, 0) })
+        root.addView(cmpRow)
 
         root.addView(TextView(this).apply {
             text = "\nSubject-Wise Total Study"
@@ -964,7 +1208,7 @@ class MainActivity : AppCompatActivity() {
             val projHrs = NativeEngine.projectHours(subjectSeconds[code] ?: 0L, firstDaysLeft)
             root.addView(TextView(this).apply {
                 text = String.format("[%s] %-10s  →  %.1fh projected", code, name, projHrs)
-                setTextColor(Color.WHITE); setBackgroundColor(Color.parseColor("#171A2B")); setPadding(20, 14, 20, 14)
+                setTextColor(Color.WHITE); background = roundedBg("#15192B", "#262D4A", 14f, 2); setPadding(20, 14, 20, 14)
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 6, 0, 0) })
         }
 
@@ -1044,7 +1288,7 @@ class MainActivity : AppCompatActivity() {
             if (searchQuery.isNotEmpty() && !title.lowercase().contains(searchQuery)) continue
             list.addView(TextView(this).apply {
                 text = "[$sub] $title\n$note"
-                setTextColor(Color.WHITE); setBackgroundColor(Color.parseColor("#171A2B")); setPadding(22, 18, 22, 18)
+                setTextColor(Color.WHITE); background = roundedBg("#15192B", "#262D4A", 14f, 2); setPadding(22, 18, 22, 18)
                 setOnClickListener { showEditSyllabusDialog(arr, i) }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 8, 0, 0) })
         }
@@ -1124,7 +1368,7 @@ class MainActivity : AppCompatActivity() {
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(Color.parseColor("#171A2B"))
+                background = roundedBg("#15192B", "#262D4A", 14f, 2)
                 setPadding(22, 18, 22, 18)
                 setOnClickListener { showEditPlannerNoteDialog(arr, i) }
             }
@@ -1275,6 +1519,38 @@ class MainActivity : AppCompatActivity() {
         prefs.edit().putLong("day_${dateKey}_$sub", secs).apply()
     }
 
+
+
+    private fun getScheduledRevisionsForDate(targetKey: String): List<String> {
+        val out = mutableListOf<String>()
+        val stages = JSONArray(prefs.getString("rev_stages", "[0,1,7,30]"))
+        val tasks = JSONArray(prefs.getString("tasks", "[]"))
+        val c = Calendar.getInstance()
+        for (i in 0 until tasks.length()) {
+            val o = tasks.getJSONObject(i)
+            if (!o.optBoolean("rev", false)) continue
+            val baseDate = try { dateFmt.parse(o.optString("date", "")) } catch (_: Exception) { null } ?: continue
+            for (s in 0 until stages.length()) {
+                c.time = baseDate
+                c.add(Calendar.DAY_OF_YEAR, stages.getInt(s))
+                if (dateFmt.format(c.time) == targetKey) {
+                    out.add("[${o.optString("sub")}] ${o.optString("title")} (Stage #${s + 1})")
+                }
+            }
+        }
+        return out
+    }
+
+    private fun sumDaysRange(startDaysAgo: Int, endDaysAgo: Int): Long {
+        var total = 0L
+        val c = Calendar.getInstance()
+        for (d in startDaysAgo..endDaysAgo) {
+            c.time = Date()
+            c.add(Calendar.DAY_OF_YEAR, -d)
+            total += getDailyTotalSeconds(dateFmt.format(c.time))
+        }
+        return total
+    }
     private fun getDailyTotalSeconds(dateKey: String): Long {
         return subjects.filter { it.first != "X" }.sumOf { prefs.getLong("day_${dateKey}_${it.first}", 0L) }
     }
